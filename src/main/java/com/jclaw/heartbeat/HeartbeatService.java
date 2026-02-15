@@ -1,0 +1,218 @@
+package com.jclaw.heartbeat;
+
+import com.jclaw.bus.MessageBus;
+import com.jclaw.bus.OutboundMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Periodic heartbeat service for proactive agent checks
+ */
+public class HeartbeatService {
+    private static final Logger log = LoggerFactory.getLogger(HeartbeatService.class);
+    private static final int MIN_INTERVAL_MINUTES = 5;
+    private static final int DEFAULT_INTERVAL_MINUTES = 30;
+    private static final DateTimeFormatter TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private final String workspace;
+    private final int intervalMinutes;
+    private final boolean enabled;
+    private final HeartbeatHandler handler;
+    private MessageBus messageBus;
+    private ScheduledExecutorService scheduler;
+    private volatile boolean running;
+
+    @FunctionalInterface
+    public interface HeartbeatHandler {
+        String handle(String prompt);
+    }
+
+    public HeartbeatService(String workspace, int intervalMinutes, boolean enabled, HeartbeatHandler handler) {
+        this.workspace = workspace;
+        this.intervalMinutes = Math.max(intervalMinutes > 0 ? intervalMinutes : DEFAULT_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES);
+        this.enabled = enabled;
+        this.handler = handler;
+        this.running = false;
+    }
+
+    public void setMessageBus(MessageBus messageBus) {
+        this.messageBus = messageBus;
+    }
+
+    public void start() {
+        if (!enabled) {
+            log.info("Heartbeat service disabled");
+            return;
+        }
+
+        if (running) {
+            log.info("Heartbeat service already running");
+            return;
+        }
+
+        scheduler = Executors.newSingleThreadScheduledExecutor();
+        running = true;
+
+        // First heartbeat after 1 second, then periodic
+        scheduler.schedule(this::executeHeartbeat, 1, TimeUnit.SECONDS);
+        scheduler.scheduleAtFixedRate(
+            this::executeHeartbeat,
+            intervalMinutes,
+            intervalMinutes,
+            TimeUnit.MINUTES
+        );
+
+        log.info("Heartbeat service started (interval: {} minutes)", intervalMinutes);
+    }
+
+    public void stop() {
+        if (!running) {
+            return;
+        }
+
+        running = false;
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            scheduler = null;
+        }
+
+        log.info("Heartbeat service stopped");
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public void executeHeartbeat() {
+        if (!enabled) {
+            return;
+        }
+
+        log.debug("Executing heartbeat");
+
+        String prompt = buildPrompt();
+        if (prompt == null || prompt.isEmpty()) {
+            log.info("No heartbeat prompt (HEARTBEAT.md empty or missing)");
+            return;
+        }
+
+        try {
+            String result = handler.handle(prompt);
+
+            if (result == null) {
+                log.info("Heartbeat handler returned null");
+                return;
+            }
+
+            if ("HEARTBEAT_OK".equals(result.trim())) {
+                log.info("Heartbeat OK - silent");
+                logToFile("INFO", "Heartbeat completed: HEARTBEAT_OK");
+                return;
+            }
+
+            // Send result to user if we have a message bus
+            if (messageBus != null && !result.trim().isEmpty()) {
+                // TODO: Get last channel from state manager
+                // For now, just log the result
+                logToFile("INFO", "Heartbeat result: " + result);
+                log.info("Heartbeat completed: {}", result);
+            }
+        } catch (Exception e) {
+            log.error("Heartbeat execution failed", e);
+            logToFile("ERROR", "Heartbeat failed: " + e.getMessage());
+        }
+    }
+
+    private String buildPrompt() {
+        Path heartbeatPath = Path.of(workspace, "HEARTBEAT.md");
+
+        if (!Files.exists(heartbeatPath)) {
+            createDefaultHeartbeatTemplate();
+            return null;
+        }
+
+        try {
+            String content = Files.readString(heartbeatPath);
+            if (content.trim().isEmpty()) {
+                return null;
+            }
+
+            String now = LocalDateTime.now().format(TIMESTAMP_FORMAT);
+            return String.format("""
+                # Heartbeat Check
+
+                Current time: %s
+
+                You are a proactive AI assistant. This is a scheduled heartbeat check.
+                Review the following tasks and execute any necessary actions using available skills.
+                If there is nothing that requires attention, respond ONLY with: HEARTBEAT_OK
+
+                %s
+                """, now, content);
+        } catch (IOException e) {
+            log.error("Error reading HEARTBEAT.md", e);
+            logToFile("ERROR", "Error reading HEARTBEAT.md: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private void createDefaultHeartbeatTemplate() {
+        Path heartbeatPath = Path.of(workspace, "HEARTBEAT.md");
+
+        String defaultContent = """
+            # Heartbeat Check List
+
+            This file contains tasks for the heartbeat service to check periodically.
+
+            ## Examples
+
+            - Check for unread messages
+            - Review upcoming calendar events
+            - Check system status
+
+            ## Instructions
+
+            - Execute ALL tasks listed below. Do NOT skip any task.
+            - For simple tasks, respond directly.
+            - For complex tasks that may take time, delegate as appropriate.
+            - Only respond with HEARTBEAT_OK when ALL tasks are done AND nothing needs attention.
+
+            ---
+
+            Add your heartbeat tasks below this line:
+            """;
+
+        try {
+            Files.writeString(heartbeatPath, defaultContent);
+            logToFile("INFO", "Created default HEARTBEAT.md template");
+        } catch (IOException e) {
+            log.error("Failed to create default HEARTBEAT.md", e);
+            logToFile("ERROR", "Failed to create default HEARTBEAT.md: " + e.getMessage());
+        }
+    }
+
+    private void logToFile(String level, String message) {
+        Path logFile = Path.of(workspace, "heartbeat.log");
+        String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMAT);
+        String logLine = String.format("[%s] [%s] %s%n", timestamp, level, message);
+
+        try {
+            Files.writeString(logFile,
+                logLine,
+                Files.exists(logFile)
+                    ? java.nio.file.StandardOpenOption.APPEND
+                    : java.nio.file.StandardOpenOption.CREATE);
+        } catch (IOException e) {
+            log.error("Failed to write to heartbeat.log", e);
+        }
+    }
+}
