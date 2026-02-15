@@ -21,7 +21,7 @@ import java.util.concurrent.Executors;
 /**
  * Telegram bot channel integration
  */
-public class TelegramChannel extends TelegramLongPollingBot {
+public class TelegramChannel extends TelegramLongPollingBot implements Channel {
     private static final Logger log = LoggerFactory.getLogger(TelegramChannel.class);
 
     private final String botToken;
@@ -48,6 +48,11 @@ public class TelegramChannel extends TelegramLongPollingBot {
     @Override
     public String getBotUsername() {
         return botUsername;
+    }
+
+    @Override
+    public String getName() {
+        return "telegram";
     }
 
     @Override
