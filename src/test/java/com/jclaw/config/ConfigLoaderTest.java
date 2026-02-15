@@ -16,7 +16,7 @@ class ConfigLoaderTest {
                 "defaults": {
                   "workspace": "/tmp/workspace",
                   "model": "claude-3-5-sonnet-20241022",
-                  "maxTokens": 8192
+                  "max_tokens": 8192
                 }
               }
             }
