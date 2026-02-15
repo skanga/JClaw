@@ -31,12 +31,40 @@ public class AgentLoop {
         boolean restrict = config.agents().defaults().restrictToWorkspace();
         ToolRegistry registry = new ToolRegistry();
 
+        // Filesystem tools
         registry.register(new ReadFileTool(workspace, restrict));
         registry.register(new WriteFileTool(workspace, restrict));
         registry.register(new ListDirTool(workspace, restrict));
         registry.register(new ExecTool(workspace, restrict));
 
+        // Web search tool
+        registerWebSearchTool(registry, config);
+
         return registry;
+    }
+
+    private void registerWebSearchTool(ToolRegistry registry, Config config) {
+        if (config.tools() == null || config.tools().web() == null) {
+            return;
+        }
+
+        var webConfig = config.tools().web();
+        SearchProvider provider = null;
+        int maxResults = 5;
+
+        // Priority: Brave > DuckDuckGo
+        if (webConfig.brave() != null && webConfig.brave().enabled() &&
+            webConfig.brave().apiKey() != null && !webConfig.brave().apiKey().isEmpty()) {
+            provider = new BraveSearchProvider(webConfig.brave().apiKey());
+            maxResults = webConfig.brave().maxResults() > 0 ? webConfig.brave().maxResults() : 5;
+        } else if (webConfig.duckduckgo() != null && webConfig.duckduckgo().enabled()) {
+            provider = new DuckDuckGoSearchProvider();
+            maxResults = webConfig.duckduckgo().maxResults() > 0 ? webConfig.duckduckgo().maxResults() : 5;
+        }
+
+        if (provider != null) {
+            registry.register(new WebSearchTool(provider, maxResults));
+        }
     }
 
     public String processDirect(String userMessage, String sessionKey) {
