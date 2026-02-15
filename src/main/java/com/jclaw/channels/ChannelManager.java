@@ -49,7 +49,21 @@ public class ChannelManager {
             }
         }
 
-        // Future: Discord, Slack, etc.
+        // Initialize Discord if enabled
+        if (config.channels().discord() != null && config.channels().discord().enabled()) {
+            try {
+                DiscordChannel discord = new DiscordChannel(
+                    config.channels().discord(),
+                    messageBus
+                );
+                channels.put("discord", discord);
+                log.info("Discord channel initialized");
+            } catch (Exception e) {
+                log.error("Failed to initialize Discord channel", e);
+            }
+        }
+
+        // Future: Slack, WhatsApp, etc.
     }
 
     /**
