@@ -33,13 +33,13 @@ public record Config(
     }
 }
 
-record AgentsConfig(AgentDefaults defaults) {
+public record AgentsConfig(AgentDefaults defaults) {
     public AgentsConfig {
         if (defaults == null) defaults = AgentDefaults.createDefault();
     }
 }
 
-record AgentDefaults(
+public record AgentDefaults(
     String workspace,
     @JsonProperty("restrict_to_workspace") boolean restrictToWorkspace,
     String provider,
@@ -61,7 +61,7 @@ record AgentDefaults(
     }
 }
 
-record ChannelsConfig(
+public record ChannelsConfig(
     TelegramConfig telegram,
     DiscordConfig discord,
     SlackConfig slack,
@@ -72,33 +72,33 @@ record ChannelsConfig(
     LINEConfig line
 ) {}
 
-record TelegramConfig(
+public record TelegramConfig(
     boolean enabled,
     String token,
     String proxy,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record DiscordConfig(
+public record DiscordConfig(
     boolean enabled,
     String token,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record SlackConfig(
+public record SlackConfig(
     boolean enabled,
     @JsonProperty("bot_token") String botToken,
     @JsonProperty("app_token") String appToken,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record WhatsAppConfig(
+public record WhatsAppConfig(
     boolean enabled,
     @JsonProperty("bridge_url") String bridgeUrl,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record FeishuConfig(
+public record FeishuConfig(
     boolean enabled,
     @JsonProperty("app_id") String appId,
     @JsonProperty("app_secret") String appSecret,
@@ -107,21 +107,21 @@ record FeishuConfig(
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record QQConfig(
+public record QQConfig(
     boolean enabled,
     @JsonProperty("app_id") String appId,
     @JsonProperty("app_secret") String appSecret,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record DingTalkConfig(
+public record DingTalkConfig(
     boolean enabled,
     @JsonProperty("client_id") String clientId,
     @JsonProperty("client_secret") String clientSecret,
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record LINEConfig(
+public record LINEConfig(
     boolean enabled,
     @JsonProperty("channel_secret") String channelSecret,
     @JsonProperty("channel_access_token") String channelAccessToken,
@@ -131,7 +131,7 @@ record LINEConfig(
     @JsonProperty("allow_from") List<String> allowFrom
 ) {}
 
-record ProvidersConfig(
+public record ProvidersConfig(
     ProviderInfo anthropic,
     ProviderInfo openai,
     ProviderInfo openrouter,
@@ -141,35 +141,35 @@ record ProvidersConfig(
     ProviderInfo vllm
 ) {}
 
-record ProviderInfo(
+public record ProviderInfo(
     @JsonProperty("api_key") String apiKey,
     @JsonProperty("api_base") String apiBase,
     @JsonProperty("auth_method") String authMethod
 ) {}
 
-record GatewayConfig(String host, int port) {}
+public record GatewayConfig(String host, int port) {}
 
-record ToolsConfig(WebToolsConfig web) {}
+public record ToolsConfig(WebToolsConfig web) {}
 
-record WebToolsConfig(
+public record WebToolsConfig(
     BraveConfig brave,
     DuckDuckGoConfig duckduckgo
 ) {}
 
-record BraveConfig(
+public record BraveConfig(
     boolean enabled,
     @JsonProperty("api_key") String apiKey,
     @JsonProperty("max_results") int maxResults
 ) {}
 
-record DuckDuckGoConfig(
+public record DuckDuckGoConfig(
     boolean enabled,
     @JsonProperty("max_results") int maxResults
 ) {}
 
-record HeartbeatConfig(boolean enabled, int interval) {}
+public record HeartbeatConfig(boolean enabled, int interval) {}
 
-record DevicesConfig(
+public record DevicesConfig(
     boolean enabled,
     @JsonProperty("monitor_usb") boolean monitorUsb
 ) {}
