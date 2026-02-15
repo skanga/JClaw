@@ -26,7 +26,7 @@ public class ConfigLoader {
 
     public static Config createDefault() {
         return new Config(
-            new AgentsConfig(AgentDefaults.createDefault()),
+            new Config.AgentsConfig(Config.AgentDefaults.createDefault()),
             null, null, null, null, null, null
         );
     }
