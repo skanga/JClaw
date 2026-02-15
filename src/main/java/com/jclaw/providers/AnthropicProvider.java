@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 public class AnthropicProvider implements LLMProvider {
     private static final Logger log = LoggerFactory.getLogger(AnthropicProvider.class);
@@ -34,10 +33,10 @@ public class AnthropicProvider implements LLMProvider {
             List<ChatMessage> chatMessages = new ArrayList<>();
             for (Message msg : messages) {
                 chatMessages.add(switch (msg.role()) {
-                    case "user" -> new UserMessage(msg.content());
-                    case "assistant" -> new AiMessage(msg.content());
-                    case "system" -> new SystemMessage(msg.content());
-                    default -> new UserMessage(msg.content());
+                    case "user" -> UserMessage.from(msg.content());
+                    case "assistant" -> AiMessage.from(msg.content());
+                    case "system" -> SystemMessage.from(msg.content());
+                    default -> UserMessage.from(msg.content());
                 });
             }
 
