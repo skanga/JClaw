@@ -40,6 +40,9 @@ public class AgentLoop {
         // Web search tool
         registerWebSearchTool(registry, config);
 
+        // Web fetch tool (always enabled)
+        registry.register(new WebFetchTool(50000));
+
         return registry;
     }
 

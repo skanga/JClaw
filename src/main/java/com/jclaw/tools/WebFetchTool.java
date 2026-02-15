@@ -1,0 +1,173 @@
+package com.jclaw.tools;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+import java.net.URL;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+public class WebFetchTool implements Tool {
+    private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+    private static final Pattern SCRIPT_PATTERN = Pattern.compile("<script[\\s\\S]*?</script>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STYLE_PATTERN = Pattern.compile("<style[\\s\\S]*?</style>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TAG_PATTERN = Pattern.compile("<[^>]+>");
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final int maxChars;
+    private final OkHttpClient client;
+
+    public WebFetchTool(int maxChars) {
+        this.maxChars = maxChars > 0 ? maxChars : 50000;
+        this.client = new OkHttpClient.Builder()
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build();
+    }
+
+    @Override
+    public String name() {
+        return "web_fetch";
+    }
+
+    @Override
+    public String description() {
+        return "Fetch a URL and extract readable content (HTML to text). Use this to get weather info, news, articles, or any web content.";
+    }
+
+    @Override
+    public Map<String, Object> parameters() {
+        return Map.of(
+            "type", "object",
+            "properties", Map.of(
+                "url", Map.of(
+                    "type", "string",
+                    "description", "URL to fetch"
+                ),
+                "maxChars", Map.of(
+                    "type", "integer",
+                    "description", "Maximum characters to extract",
+                    "minimum", 100
+                )
+            ),
+            "required", new String[]{"url"}
+        );
+    }
+
+    @Override
+    public ToolResult execute(Map<String, Object> args) {
+        Object urlObj = args.get("url");
+        if (urlObj == null) {
+            return ToolResult.error("url is required");
+        }
+
+        String urlStr = urlObj.toString();
+
+        // Validate URL
+        try {
+            URL url = new URL(urlStr);
+            String scheme = url.getProtocol();
+            if (!scheme.equals("http") && !scheme.equals("https")) {
+                return ToolResult.error("only http/https URLs are allowed");
+            }
+            if (url.getHost() == null || url.getHost().isEmpty()) {
+                return ToolResult.error("missing domain in URL");
+            }
+        } catch (Exception e) {
+            return ToolResult.error("invalid URL: " + e.getMessage());
+        }
+
+        int maxCharsLimit = this.maxChars;
+        Object maxCharsObj = args.get("maxChars");
+        if (maxCharsObj != null) {
+            try {
+                int mc = ((Number) maxCharsObj).intValue();
+                if (mc > 100) {
+                    maxCharsLimit = mc;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        try {
+            Request request = new Request.Builder()
+                .url(urlStr)
+                .header("User-Agent", USER_AGENT)
+                .build();
+
+            try (Response response = client.newCall(request).execute()) {
+                if (!response.isSuccessful()) {
+                    return ToolResult.error("request failed: HTTP " + response.code());
+                }
+
+                String body = response.body().string();
+                String contentType = response.header("Content-Type", "");
+
+                String text;
+                String extractor;
+
+                if (contentType.contains("application/json")) {
+                    try {
+                        JsonNode jsonData = MAPPER.readTree(body);
+                        text = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(jsonData);
+                        extractor = "json";
+                    } catch (Exception e) {
+                        text = body;
+                        extractor = "raw";
+                    }
+                } else if (contentType.contains("text/html") ||
+                           body.startsWith("<!DOCTYPE") ||
+                           body.toLowerCase().startsWith("<html")) {
+                    text = extractText(body);
+                    extractor = "text";
+                } else {
+                    text = body;
+                    extractor = "raw";
+                }
+
+                boolean truncated = text.length() > maxCharsLimit;
+                if (truncated) {
+                    text = text.substring(0, maxCharsLimit);
+                }
+
+                String result = String.format("Fetched %d bytes from %s (extractor: %s, truncated: %s)\n\n%s",
+                    text.length(), urlStr, extractor, truncated, text);
+
+                return ToolResult.success(result);
+            }
+        } catch (Exception e) {
+            return ToolResult.error("fetch failed: " + e.getMessage());
+        }
+    }
+
+    private String extractText(String html) {
+        // Remove scripts and styles
+        String result = SCRIPT_PATTERN.matcher(html).replaceAll("");
+        result = STYLE_PATTERN.matcher(result).replaceAll("");
+
+        // Remove HTML tags
+        result = TAG_PATTERN.matcher(result).replaceAll("");
+
+        // Normalize whitespace
+        result = WHITESPACE_PATTERN.matcher(result).replaceAll(" ");
+        result = result.trim();
+
+        // Clean up lines
+        String[] lines = result.split("\n");
+        StringBuilder cleaned = new StringBuilder();
+        for (String line : lines) {
+            line = line.trim();
+            if (!line.isEmpty()) {
+                cleaned.append(line).append("\n");
+            }
+        }
+
+        return cleaned.toString().trim();
+    }
+}
