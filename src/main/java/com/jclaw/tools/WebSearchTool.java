@@ -64,7 +64,8 @@ public class WebSearchTool implements Tool {
 
         try {
             String result = provider.search(query, count);
-            return ToolResult.success(result);
+            // Return user() so users see search results directly (matches Go)
+            return ToolResult.user(result);
         } catch (Exception e) {
             return ToolResult.error("search failed: " + e.getMessage());
         }

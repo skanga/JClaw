@@ -1,7 +1,11 @@
 package com.jclaw.state;
 
+import com.jclaw.Main;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.*;
@@ -14,7 +18,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testSetAndGetLastChannel(@TempDir Path tempDir) {
+    void testSetAndGetLastChannel(@TempDir Path tempDir) throws IOException {
         StateManager manager = new StateManager(tempDir.toString());
 
         manager.setLastChannel("telegram:123456");
@@ -22,7 +26,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testSetAndGetLastChatID(@TempDir Path tempDir) {
+    void testSetAndGetLastChatID(@TempDir Path tempDir) throws IOException {
         StateManager manager = new StateManager(tempDir.toString());
 
         manager.setLastChatID("chat789");
@@ -30,7 +34,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testStatePersistence(@TempDir Path tempDir) {
+    void testStatePersistence(@TempDir Path tempDir) throws IOException {
         // Create manager and set state
         StateManager manager1 = new StateManager(tempDir.toString());
         manager1.setLastChannel("discord:user123");
@@ -55,4 +59,17 @@ class StateManagerTest {
         assertNotNull(timestamp);
         assertTrue(timestamp.isAfter(before));
     }
+
+    @Test
+    void testInternalChannelsExcludedFromStateRecordingMethod() throws Exception {
+        Method method = Main.class.getDeclaredMethod("shouldRecordLastChannel", String.class);
+        method.setAccessible(true);
+
+        assertFalse((Boolean) method.invoke(null, "cli"));
+        assertFalse((Boolean) method.invoke(null, "system"));
+        assertFalse((Boolean) method.invoke(null, "subagent"));
+        assertTrue((Boolean) method.invoke(null, "telegram"));
+        assertTrue((Boolean) method.invoke(null, "discord"));
+    }
+
 }

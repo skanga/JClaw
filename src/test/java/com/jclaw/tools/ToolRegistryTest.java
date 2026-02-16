@@ -33,11 +33,11 @@ class ToolRegistryTest {
     @Test
     void testToolResultTypes() {
         ToolResult success = ToolResult.success("data");
-        assertTrue(success.isSuccess());
-        assertEquals("data", success.content());
+        assertFalse(success.isError());
+        assertEquals("data", success.forLLM());
 
         ToolResult error = ToolResult.error("error message");
-        assertFalse(error.isSuccess());
-        assertTrue(error.content().contains("error message"));
+        assertTrue(error.isError());
+        assertTrue(error.forLLM().contains("error message"));
     }
 }

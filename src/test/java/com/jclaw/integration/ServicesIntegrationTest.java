@@ -7,9 +7,11 @@ import com.jclaw.cron.CronJob;
 import com.jclaw.cron.CronService;
 import com.jclaw.heartbeat.HeartbeatService;
 import com.jclaw.state.StateManager;
+import com.jclaw.tools.ToolResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +44,7 @@ class ServicesIntegrationTest {
         assertEquals("Hello", received.content());
 
         // Publish outbound
-        OutboundMessage outbound = new OutboundMessage("test", "chat1", "Response");
+        OutboundMessage outbound = new OutboundMessage("test", "chat1", "Response", null);
         bus.publishOutbound(outbound);
 
         // Subscribe
@@ -60,6 +62,7 @@ class ServicesIntegrationTest {
             execCount.incrementAndGet();
             return "executed";
         });
+        service.start();
 
         // Add job
         CronJob job = service.addJob(
@@ -97,9 +100,9 @@ class ServicesIntegrationTest {
             tempDir.toString(),
             5,
             true,
-            prompt -> {
+            (prompt, channel, chatId) -> {
                 heartbeatCalls.incrementAndGet();
-                return "HEARTBEAT_OK";
+                return ToolResult.silent("HEARTBEAT_OK");
             }
         );
 
@@ -117,7 +120,41 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testStateManagerIntegration(@TempDir Path tempDir) {
+    void testHeartbeatChannelDelivery(@TempDir Path tempDir) throws Exception {
+        MessageBus bus = new MessageBus();
+        StateManager stateManager = new StateManager(tempDir.toString());
+
+        // Set last channel
+        stateManager.setLastChannel("telegram");
+        stateManager.setLastChatID("123456");
+
+        // Create HEARTBEAT.md
+        Path heartbeatFile = tempDir.resolve("HEARTBEAT.md");
+        Files.writeString(heartbeatFile, "Check system status");
+
+        HeartbeatService service = new HeartbeatService(
+            tempDir.toString(),
+            5,
+            true,
+            (prompt, channel, chatId) -> ToolResult.user("Alert: System check needed!")
+        );
+        service.setMessageBus(bus);
+        service.setStateManager(stateManager);
+
+        // Execute heartbeat
+        service.executeHeartbeat();
+
+        // Check message was published to bus
+        OutboundMessage msg = bus.subscribeOutbound(1, TimeUnit.SECONDS);
+        assertNotNull(msg);
+        assertEquals("telegram", msg.channel());
+        assertEquals("123456", msg.chatId());
+        assertTrue(msg.content().contains("Heartbeat Alert"));
+        assertTrue(msg.content().contains("System check needed"));
+    }
+
+    @Test
+    void testStateManagerIntegration(@TempDir Path tempDir) throws Exception {
         StateManager state1 = new StateManager(tempDir.toString());
 
         // Set state
@@ -146,7 +183,7 @@ class ServicesIntegrationTest {
             tempDir.toString(),
             5,
             true,
-            prompt -> "HEARTBEAT_OK"
+            (prompt, channel, chatId) -> ToolResult.silent("HEARTBEAT_OK")
         );
         heartbeat.setMessageBus(bus);
 

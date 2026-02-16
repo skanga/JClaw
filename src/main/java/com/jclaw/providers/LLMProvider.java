@@ -1,6 +1,7 @@
 // src/main/java/com/jclaw/providers/LLMProvider.java
 package com.jclaw.providers;
 
+import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
 import java.util.List;
@@ -13,6 +14,16 @@ public interface LLMProvider {
      * @return LLM response
      */
     LLMResponse generate(List<Message> messages, List<Tool> tools);
+
+    /**
+     * Context-aware provider invocation with cooperative cancellation/deadline support.
+     */
+    default LLMResponse generate(List<Message> messages, List<Tool> tools, ExecutionContext context) {
+        if (context != null) {
+            context.throwIfCancelled();
+        }
+        return generate(messages, tools);
+    }
 
     record LLMResponse(
         String content,

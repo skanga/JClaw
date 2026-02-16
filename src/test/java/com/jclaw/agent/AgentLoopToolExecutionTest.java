@@ -1,0 +1,363 @@
+package com.jclaw.agent;
+
+import com.jclaw.config.Config;
+import com.jclaw.config.ConfigLoader;
+import com.jclaw.providers.LLMProvider;
+import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.session.Message;
+import com.jclaw.tools.Tool;
+import com.jclaw.tools.ToolResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Tests the iterative tool execution loop in AgentLoop
+ */
+class AgentLoopToolExecutionTest {
+
+    @Test
+    void testToolExecutionLoop(@TempDir Path tempDir) {
+        Config config = ConfigLoader.createDefault();
+        AtomicInteger toolCallCount = new AtomicInteger(0);
+
+        // Mock LLM that requests a tool, then responds normally
+        LLMProvider mockProvider = (messages, tools) -> {
+            // First call: request tool
+            if (toolCallCount.get() == 0) {
+                return new LLMProvider.LLMResponse(
+                    "Let me check that for you.",
+                    List.of(new LLMProvider.ToolCall(
+                        "call_1",
+                        "test_tool",
+                        Map.of("query", "test")
+                    )),
+                    "tool_calls"
+                );
+            }
+            // Second call: respond after tool execution
+            else {
+                return new LLMProvider.LLMResponse(
+                    "The tool returned: success!",
+                    List.of(),
+                    "end_turn"
+                );
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
+
+        // Register mock tool
+        agent.registerTool(new Tool() {
+            @Override
+            public String name() {
+                return "test_tool";
+            }
+
+            @Override
+            public String description() {
+                return "A test tool";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object");
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> args) {
+                toolCallCount.incrementAndGet();
+                return ToolResult.success("Tool executed with: " + args.get("query"));
+            }
+        });
+
+        // Process message
+        String response = agent.processDirect("Test message", "test-session");
+
+        // Verify tool was called
+        assertEquals(1, toolCallCount.get(), "Tool should be called once");
+
+        // Verify final response includes tool result
+        assertTrue(response.contains("success"), "Response should mention tool success");
+    }
+
+    @Test
+    void testNoToolCalls(@TempDir Path tempDir) {
+        Config config = ConfigLoader.createDefault();
+
+        // Mock LLM that never calls tools
+        LLMProvider mockProvider = (messages, tools) ->
+            new LLMProvider.LLMResponse(
+                "Direct answer without tools",
+                List.of(),
+                "end_turn"
+            );
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
+
+        String response = agent.processDirect("Simple question", "test-session");
+
+        assertEquals("Direct answer without tools", response);
+    }
+
+    @Test
+    void testMaxIterations(@TempDir Path tempDir) {
+        Config baseConfig = ConfigLoader.createDefault();
+        Config.AgentDefaults defaults = baseConfig.agents().defaults();
+        // Keep this test deterministic by avoiding async summarization side-effects.
+        Config config = new Config(
+            new Config.AgentsConfig(new Config.AgentDefaults(
+                defaults.workspace(),
+                defaults.restrictToWorkspace(),
+                defaults.provider(),
+                defaults.model(),
+                defaults.maxTokens(),
+                defaults.temperature(),
+                5
+            )),
+            baseConfig.channels(),
+            baseConfig.providers(),
+            baseConfig.gateway(),
+            baseConfig.tools(),
+            baseConfig.heartbeat(),
+            baseConfig.devices()
+        );
+        AtomicInteger callCount = new AtomicInteger(0);
+
+        // Mock LLM that keeps requesting tools (infinite loop scenario)
+        LLMProvider mockProvider = (messages, tools) -> {
+            callCount.incrementAndGet();
+            return new LLMProvider.LLMResponse(
+                "Requesting tool again",
+                List.of(new LLMProvider.ToolCall(
+                    "call_" + callCount.get(),
+                    "test_tool",
+                    Map.of()
+                )),
+                "tool_calls"
+            );
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
+
+        // Register mock tool
+        agent.registerTool(new Tool() {
+            @Override
+            public String name() {
+                return "test_tool";
+            }
+
+            @Override
+            public String description() {
+                return "A test tool";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object");
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> args) {
+                return ToolResult.success("OK");
+            }
+        });
+
+        String response = agent.processDirect("Test", "test-session");
+
+        // Should stop at configured max iterations.
+        assertTrue(callCount.get() <= config.agents().defaults().maxToolIterations(),
+            "Should not exceed max iterations");
+        assertTrue(response.contains("iteration limit") || response.contains("completed"),
+            "Response should indicate completion or limit reached");
+    }
+
+    @Test
+    void testMultipleToolCalls(@TempDir Path tempDir) {
+        Config config = ConfigLoader.createDefault();
+        List<String> executedTools = new ArrayList<>();
+
+        // Mock LLM that calls multiple tools in sequence
+        LLMProvider mockProvider = new LLMProvider() {
+            private int callNumber = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                callNumber++;
+                if (callNumber == 1) {
+                    // First: call tool_a and tool_b
+                    return new LLMResponse(
+                        "Calling two tools",
+                        List.of(
+                            new ToolCall("call_1", "tool_a", Map.of()),
+                            new ToolCall("call_2", "tool_b", Map.of())
+                        ),
+                        "tool_calls"
+                    );
+                } else {
+                    // Second: finish with results
+                    return new LLMResponse(
+                        "Both tools completed successfully!",
+                        List.of(),
+                        "end_turn"
+                    );
+                }
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
+
+        // Register tools
+        agent.registerTool(createMockTool("tool_a", executedTools));
+        agent.registerTool(createMockTool("tool_b", executedTools));
+
+        String response = agent.processDirect("Test", "test-session");
+
+        // Verify both tools were executed
+        assertEquals(2, executedTools.size());
+        assertTrue(executedTools.contains("tool_a"));
+        assertTrue(executedTools.contains("tool_b"));
+        assertTrue(response.contains("completed successfully"));
+    }
+
+    @Test
+    void testAsyncSpawnCompletionUsesMessageCallback(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        CountDownLatch completionLatch = new CountDownLatch(1);
+        AtomicReference<String> deliveredMessage = new AtomicReference<>();
+
+        LLMProvider provider = (messages, tools) -> {
+            boolean subagentInvocation = !messages.isEmpty()
+                && "system".equals(messages.get(0).role())
+                && messages.get(0).content() != null
+                && messages.get(0).content().contains("You are a subagent");
+
+            if (subagentInvocation) {
+                return new LLMProvider.LLMResponse("subagent-finished", List.of(), "end_turn");
+            }
+
+            boolean hasToolResult = messages.stream().anyMatch(m -> "tool".equals(m.role()));
+            if (!hasToolResult) {
+                return new LLMProvider.LLMResponse(
+                    "Spawning background task",
+                    List.of(new LLMProvider.ToolCall(
+                        "call_spawn",
+                        "spawn",
+                        Map.of("task", "background work", "label", "bg-task")
+                    )),
+                    "tool_calls"
+                );
+            }
+            return new LLMProvider.LLMResponse("Main response complete", List.of(), "end_turn");
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        agent.setMessageSendCallback((channel, chatId, content) -> {
+            deliveredMessage.set(channel + ":" + chatId + "::" + content);
+            completionLatch.countDown();
+        });
+
+        String response = agent.processDirect("Run async task", "telegram:chat-1");
+        assertEquals("Main response complete", response);
+
+        assertTrue(completionLatch.await(3, TimeUnit.SECONDS), "Expected async spawn completion delivery");
+        String delivery = deliveredMessage.get();
+        assertNotNull(delivery);
+        assertTrue(delivery.contains("telegram:chat-1"));
+        assertTrue(delivery.contains("bg-task"));
+    }
+
+    @Test
+    void testProviderErrorIsNotStoredAsAssistantContent(@TempDir Path tempDir) {
+        Config config = ConfigLoader.createDefault();
+        AtomicInteger invocation = new AtomicInteger(0);
+        AtomicReference<List<Message>> secondCallMessages = new AtomicReference<>();
+
+        LLMProvider provider = (messages, tools) -> {
+            if (invocation.incrementAndGet() == 1) {
+                return new LLMProvider.LLMResponse(
+                    "Error: upstream timeout",
+                    List.of(),
+                    "error"
+                );
+            }
+
+            secondCallMessages.set(List.copyOf(messages));
+            return new LLMProvider.LLMResponse(
+                "Recovered response",
+                List.of(),
+                "end_turn"
+            );
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+
+        String failed = agent.processDirect("first request", "session-a");
+        assertTrue(failed.contains("LLM call failed"));
+        assertTrue(failed.contains("upstream timeout"));
+
+        String recovered = agent.processDirect("second request", "session-a");
+        assertEquals("Recovered response", recovered);
+
+        List<Message> observed = secondCallMessages.get();
+        assertNotNull(observed);
+        long assistantMessages = observed.stream()
+            .filter(m -> "assistant".equals(m.role()))
+            .count();
+        assertEquals(0, assistantMessages, "Provider error must not be persisted as assistant content");
+    }
+
+    @Test
+    void testProcessDirectHonorsCancelledContext(@TempDir Path tempDir) {
+        Config config = ConfigLoader.createDefault();
+        LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
+            "This should not run",
+            List.of(),
+            "end_turn"
+        );
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        ExecutionContext context = ExecutionContext.cancellable();
+        context.cancel("unit-test cancellation");
+
+        String response = agent.processDirect("hello", "test-session", context);
+
+        assertTrue(response.toLowerCase().contains("cancel"));
+        assertTrue(response.contains("unit-test cancellation"));
+    }
+
+    private Tool createMockTool(String name, List<String> executionLog) {
+        return new Tool() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String description() {
+                return "Mock tool " + name;
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object");
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> args) {
+                executionLog.add(name);
+                return ToolResult.success(name + " executed");
+            }
+        };
+    }
+}

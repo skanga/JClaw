@@ -2,6 +2,8 @@ package com.jclaw.heartbeat;
 
 import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
+import com.jclaw.state.StateManager;
+import com.jclaw.tools.ToolResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,12 +30,13 @@ public class HeartbeatService {
     private final boolean enabled;
     private final HeartbeatHandler handler;
     private MessageBus messageBus;
+    private StateManager stateManager;
     private ScheduledExecutorService scheduler;
     private volatile boolean running;
 
     @FunctionalInterface
     public interface HeartbeatHandler {
-        String handle(String prompt);
+        ToolResult handle(String prompt, String channel, String chatId);
     }
 
     public HeartbeatService(String workspace, int intervalMinutes, boolean enabled, HeartbeatHandler handler) {
@@ -46,6 +49,10 @@ public class HeartbeatService {
 
     public void setMessageBus(MessageBus messageBus) {
         this.messageBus = messageBus;
+    }
+
+    public void setStateManager(StateManager stateManager) {
+        this.stateManager = stateManager;
     }
 
     public void start() {
@@ -106,25 +113,53 @@ public class HeartbeatService {
         }
 
         try {
-            String result = handler.handle(prompt);
+            String channel = stateManager != null ? stateManager.getLastChannel() : null;
+            String chatId = stateManager != null ? stateManager.getLastChatID() : null;
+
+            ToolResult result = handler.handle(prompt, channel, chatId);
 
             if (result == null) {
                 log.info("Heartbeat handler returned null");
                 return;
             }
 
-            if ("HEARTBEAT_OK".equals(result.trim())) {
-                log.info("Heartbeat OK - silent");
-                logToFile("INFO", "Heartbeat completed: HEARTBEAT_OK");
+            if (result.isError()) {
+                String errorMessage = result.getContentForLLM();
+                log.error("Heartbeat handler returned error: {}", errorMessage);
+                if (result.error() != null) {
+                    log.error("Heartbeat handler error details", result.error());
+                }
+                logToFile("ERROR", "Heartbeat error: " + errorMessage);
                 return;
             }
 
-            // Send result to user if we have a message bus
-            if (messageBus != null && !result.trim().isEmpty()) {
-                // TODO: Get last channel from state manager
-                // For now, just log the result
-                logToFile("INFO", "Heartbeat result: " + result);
-                log.info("Heartbeat completed: {}", result);
+            if (result.async()) {
+                String asyncMessage = !result.forLLM().isBlank() ? result.forLLM() : "background task started";
+                log.info("Async heartbeat task started: {}", asyncMessage);
+                logToFile("INFO", "Heartbeat async: " + asyncMessage);
+                return;
+            }
+
+            if (result.silent()) {
+                String silentMessage = !result.forLLM().isBlank() ? result.forLLM() : "Heartbeat completed silently";
+                log.info("Heartbeat OK - silent");
+                logToFile("INFO", "Heartbeat completed: " + silentMessage);
+                return;
+            }
+
+            String content = !result.forUser().isBlank() ? result.forUser() : result.forLLM();
+            if (content == null || content.isBlank()) {
+                log.info("Heartbeat result empty after processing");
+                return;
+            }
+
+            // Send result to user via message bus
+            if (messageBus != null) {
+                deliverToChannel(content, channel, chatId);
+            } else {
+                // Fallback: just log if message bus not available
+                logToFile("INFO", "Heartbeat result: " + content);
+                log.info("Heartbeat completed: {}", content);
             }
         } catch (Exception e) {
             log.error("Heartbeat execution failed", e);
@@ -197,6 +232,42 @@ public class HeartbeatService {
         } catch (IOException e) {
             log.error("Failed to create default HEARTBEAT.md", e);
             logToFile("ERROR", "Failed to create default HEARTBEAT.md: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Deliver heartbeat result to the last active channel
+     */
+    private void deliverToChannel(String result, String channel, String chatId) {
+        try {
+            if ((channel == null || channel.isBlank()) && stateManager != null) {
+                channel = stateManager.getLastChannel();
+            }
+            if ((chatId == null || chatId.isBlank()) && stateManager != null) {
+                chatId = stateManager.getLastChatID();
+            }
+
+            if (channel == null || chatId == null) {
+                log.warn("No last channel/chatId in state - cannot deliver heartbeat result");
+                logToFile("WARN", "No delivery target - result: " + result);
+                return;
+            }
+
+            // Format heartbeat notification
+            String notification = "🫀 **Heartbeat Alert**\n\n" + result;
+
+            // Publish to message bus
+            OutboundMessage outbound = new OutboundMessage(channel, chatId, notification, null);
+            messageBus.publishOutbound(outbound);
+
+            logToFile("INFO", "Heartbeat result delivered to " + channel + ":" + chatId);
+            log.info("Heartbeat result sent to {}:{}", channel, chatId);
+
+        } catch (Exception e) {
+            log.error("Failed to deliver heartbeat to channel", e);
+            logToFile("ERROR", "Delivery failed: " + e.getMessage());
+            // Fallback: just log the result
+            logToFile("INFO", "Heartbeat result: " + result);
         }
     }
 

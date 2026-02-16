@@ -1,16 +1,16 @@
 // src/main/java/com/jclaw/providers/AnthropicProvider.java
 package com.jclaw.providers;
 
+import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
 import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.data.message.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 public class AnthropicProvider implements LLMProvider {
     private static final Logger log = LoggerFactory.getLogger(AnthropicProvider.class);
@@ -25,28 +25,31 @@ public class AnthropicProvider implements LLMProvider {
             .build();
     }
 
+    AnthropicProvider(ChatModel model) {
+        this.model = model;
+    }
+
     @Override
     public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+        return generate(messages, tools, ExecutionContext.none());
+    }
+
+    @Override
+    public LLMResponse generate(List<Message> messages, List<Tool> tools, ExecutionContext context) {
         try {
-            // Convert messages to langchain4j format
-            List<ChatMessage> chatMessages = new ArrayList<>();
-            for (Message msg : messages) {
-                chatMessages.add(switch (msg.role()) {
-                    case "user" -> UserMessage.from(msg.content());
-                    case "assistant" -> AiMessage.from(msg.content());
-                    case "system" -> SystemMessage.from(msg.content());
-                    default -> UserMessage.from(msg.content());
-                });
-            }
-
-            // Generate response (tool calling would need langchain4j's agent framework)
-            AiMessage response = model.chat(chatMessages).aiMessage();
-            String content = response.text();
-
-            return new LLMResponse(content, List.of(), "end_turn");
+            return LangChainProviderSupport.generate(model, messages, tools, context);
+        } catch (CancellationException e) {
+            String detail = e.getMessage() != null && !e.getMessage().isBlank()
+                ? e.getMessage()
+                : "request cancelled";
+            log.warn("Anthropic provider call cancelled: {}", detail);
+            return new LLMResponse("Error: request cancelled: " + detail, List.of(), "error");
         } catch (Exception e) {
-            log.error("Failed to generate response", e);
-            return new LLMResponse("Error: " + e.getMessage(), List.of(), "error");
+            String detail = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : e.getClass().getSimpleName();
+            log.error("Failed to generate response: {}", detail);
+            log.debug("Anthropic provider failure details", e);
+            return new LLMResponse("Error: " + detail, List.of(), "error");
         }
     }
 }
+

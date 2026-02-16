@@ -1,9 +1,8 @@
 package com.jclaw.gateway;
 
-import com.jclaw.agent.AgentLoop;
+import com.jclaw.bus.MessageBus;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
-import com.jclaw.providers.LLMProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -13,7 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -31,23 +29,20 @@ class GatewayServiceTest {
     @Test
     void testGatewayCreation(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
-        LLMProvider mockProvider = (messages, tools) ->
-            new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
+        MessageBus bus = new MessageBus();
 
-        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
-        gateway = new GatewayService(config, agent);
+        gateway = new GatewayService(config, bus);
 
         assertNotNull(gateway);
+        bus.close();
     }
 
     @Test
     void testGatewayStartStop(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
-        LLMProvider mockProvider = (messages, tools) ->
-            new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
+        MessageBus bus = new MessageBus();
 
-        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
-        gateway = new GatewayService(config, agent);
+        gateway = new GatewayService(config, bus);
 
         gateway.start();
         assertTrue(gateway.isRunning());
@@ -57,16 +52,15 @@ class GatewayServiceTest {
 
         gateway.stop();
         assertFalse(gateway.isRunning());
+        bus.close();
     }
 
     @Test
     void testHealthEndpoint(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
-        LLMProvider mockProvider = (messages, tools) ->
-            new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
+        MessageBus bus = new MessageBus();
 
-        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
-        gateway = new GatewayService(config, agent);
+        gateway = new GatewayService(config, bus);
 
         gateway.start();
         Thread.sleep(500); // Wait for server to start
@@ -81,5 +75,7 @@ class GatewayServiceTest {
 
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains("ok"));
+
+        bus.close();
     }
 }

@@ -23,8 +23,8 @@ class WebSearchToolTest {
         Map<String, Object> args = Map.of("query", "test query");
         ToolResult result = tool.execute(args);
 
-        assertEquals(ToolResult.ResultType.SUCCESS, result.type());
-        assertTrue(result.content().contains("Results for: test query"));
+        assertFalse(result.isError());
+        assertTrue(result.forLLM().contains("Results for: test query"));
     }
 
     @Test
@@ -35,6 +35,6 @@ class WebSearchToolTest {
         Map<String, Object> args = Map.of("query", "test", "count", 3);
         ToolResult result = tool.execute(args);
 
-        assertTrue(result.content().contains("3 items"));
+        assertTrue(result.forLLM().contains("3 items"));
     }
 }

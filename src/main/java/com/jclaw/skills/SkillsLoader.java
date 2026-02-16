@@ -1,6 +1,7 @@
 package com.jclaw.skills;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -180,7 +181,7 @@ public class SkillsLoader {
 
         // Try JSON first
         try {
-            Map<String, String> json = MAPPER.readValue(frontmatter, Map.class);
+            Map<String, String> json = MAPPER.readValue(frontmatter, new TypeReference<Map<String, String>>() {});
             return new SkillMetadata(
                 json.getOrDefault("name", defaultName),
                 json.getOrDefault("description", "")

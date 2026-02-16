@@ -11,7 +11,7 @@ public record InboundMessage(
     String senderId,
     String chatId,
     String content,
-    List<String> media,
+    Map<String, Object> metadata,
     String sessionKey,
-    Map<String, String> metadata
+    List<String> media
 ) {}

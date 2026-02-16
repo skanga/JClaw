@@ -2,13 +2,20 @@ package com.jclaw.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.runtime.ExecutionContext;
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
-import java.net.URL;
+import java.net.URI;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 public class WebFetchTool implements Tool {
@@ -18,6 +25,7 @@ public class WebFetchTool implements Tool {
     private static final Pattern TAG_PATTERN = Pattern.compile("<[^>]+>");
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ExecutorService NETWORK_EXECUTOR = Executors.newCachedThreadPool();
 
     private final int maxChars;
     private final OkHttpClient client;
@@ -62,6 +70,14 @@ public class WebFetchTool implements Tool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        return execute(args, ExecutionContext.none());
+    }
+
+    @Override
+    public ToolResult execute(Map<String, Object> args, ExecutionContext context) {
+        ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
+        requestContext.throwIfCancelled();
+
         Object urlObj = args.get("url");
         if (urlObj == null) {
             return ToolResult.error("url is required");
@@ -70,13 +86,14 @@ public class WebFetchTool implements Tool {
         String urlStr = urlObj.toString();
 
         // Validate URL
+        URI uri;
         try {
-            URL url = new URL(urlStr);
-            String scheme = url.getProtocol();
-            if (!scheme.equals("http") && !scheme.equals("https")) {
+            uri = URI.create(urlStr);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equals("http") && !scheme.equals("https"))) {
                 return ToolResult.error("only http/https URLs are allowed");
             }
-            if (url.getHost() == null || url.getHost().isEmpty()) {
+            if (uri.getHost() == null || uri.getHost().isEmpty()) {
                 return ToolResult.error("missing domain in URL");
             }
         } catch (Exception e) {
@@ -101,7 +118,8 @@ public class WebFetchTool implements Tool {
                 .header("User-Agent", USER_AGENT)
                 .build();
 
-            try (Response response = client.newCall(request).execute()) {
+            Call call = client.newCall(request);
+            try (Response response = executeCall(call, requestContext)) {
                 if (!response.isSuccessful()) {
                     return ToolResult.error("request failed: HTTP " + response.code());
                 }
@@ -139,10 +157,44 @@ public class WebFetchTool implements Tool {
                 String result = String.format("Fetched %d bytes from %s (extractor: %s, truncated: %s)\n\n%s",
                     text.length(), urlStr, extractor, truncated, text);
 
-                return ToolResult.success(result);
+                // Return user() so users see fetch results directly (matches Go)
+                return ToolResult.user(result);
             }
+        } catch (CancellationException e) {
+            return ToolResult.error("fetch cancelled: " + (e.getMessage() == null ? "cancelled" : e.getMessage()));
         } catch (Exception e) {
             return ToolResult.error("fetch failed: " + e.getMessage());
+        }
+    }
+
+    private Response executeCall(Call call, ExecutionContext context) throws Exception {
+        var responseFuture = NETWORK_EXECUTOR.submit(call::execute);
+
+        while (true) {
+            context.throwIfCancelled();
+            long remainingMs = context.remainingMillis();
+            long waitMs = remainingMs == Long.MAX_VALUE ? 200L : Math.max(1L, Math.min(200L, remainingMs));
+
+            try {
+                return responseFuture.get(waitMs, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ignored) {
+                if (context.isCancelled()) {
+                    call.cancel();
+                    responseFuture.cancel(true);
+                    throw new CancellationException(context.cancellationReason());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                call.cancel();
+                responseFuture.cancel(true);
+                throw new CancellationException("thread interrupted");
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof Exception ex) {
+                    throw ex;
+                }
+                throw new RuntimeException(cause);
+            }
         }
     }
 

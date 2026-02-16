@@ -20,6 +20,31 @@
       "api_key": "",
       "api_base": "",
       "auth_method": ""
+    },
+    "openrouter": {
+      "api_key": "",
+      "api_base": "",
+      "auth_method": ""
+    },
+    "groq": {
+      "api_key": "",
+      "api_base": "",
+      "auth_method": ""
+    },
+    "zhipu": {
+      "api_key": "",
+      "api_base": "",
+      "auth_method": ""
+    },
+    "gemini": {
+      "api_key": "",
+      "api_base": "",
+      "auth_method": ""
+    },
+    "vllm": {
+      "api_key": "",
+      "api_base": "",
+      "auth_method": ""
     }
   },
   "tools": {

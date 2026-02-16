@@ -19,8 +19,8 @@ class FilesystemToolsTest {
         ReadFileTool tool = new ReadFileTool(workspace.toString(), true);
         ToolResult result = tool.execute(Map.of("path", "test.txt"));
 
-        assertTrue(result.isSuccess());
-        assertTrue(result.content().contains("Hello World"));
+        assertTrue(!result.isError());
+        assertTrue(result.forLLM().contains("Hello World"));
     }
 
     @Test
@@ -33,8 +33,8 @@ class FilesystemToolsTest {
         ReadFileTool tool = new ReadFileTool(workspace.toString(), true);
         ToolResult result = tool.execute(Map.of("path", "../outside.txt"));
 
-        assertFalse(result.isSuccess());
-        assertTrue(result.content().contains("outside working directory"));
+        assertFalse(!result.isError());
+        assertTrue(result.forLLM().contains("outside working directory"));
     }
 
     @Test
@@ -48,7 +48,7 @@ class FilesystemToolsTest {
             "content", "Test content"
         ));
 
-        assertTrue(result.isSuccess());
+        assertTrue(!result.isError());
         assertTrue(Files.exists(workspace.resolve("output.txt")));
         assertEquals("Test content", Files.readString(workspace.resolve("output.txt")));
     }
@@ -64,9 +64,9 @@ class FilesystemToolsTest {
         ListDirTool tool = new ListDirTool(workspace.toString(), true);
         ToolResult result = tool.execute(Map.of("path", "."));
 
-        assertTrue(result.isSuccess());
-        assertTrue(result.content().contains("file1.txt"));
-        assertTrue(result.content().contains("file2.txt"));
-        assertTrue(result.content().contains("subdir"));
+        assertTrue(!result.isError());
+        assertTrue(result.forLLM().contains("file1.txt"));
+        assertTrue(result.forLLM().contains("file2.txt"));
+        assertTrue(result.forLLM().contains("subdir"));
     }
 }

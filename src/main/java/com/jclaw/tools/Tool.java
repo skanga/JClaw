@@ -1,6 +1,7 @@
 // src/main/java/com/jclaw/tools/Tool.java
 package com.jclaw.tools;
 
+import com.jclaw.runtime.ExecutionContext;
 import java.util.Map;
 
 /**
@@ -27,4 +28,15 @@ public interface Tool {
      * Execute the tool with given arguments
      */
     ToolResult execute(Map<String, Object> args);
+
+    /**
+     * Execute the tool with cancellation/deadline context.
+     * Default implementation preserves backward compatibility.
+     */
+    default ToolResult execute(Map<String, Object> args, ExecutionContext context) {
+        if (context != null) {
+            context.throwIfCancelled();
+        }
+        return execute(args);
+    }
 }

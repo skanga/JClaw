@@ -37,7 +37,7 @@ class MessageBusTest {
     void testPublishAndConsumeOutbound() throws Exception {
         MessageBus bus = new MessageBus();
 
-        OutboundMessage msg = new OutboundMessage("telegram", "chat456", "Response!");
+        OutboundMessage msg = new OutboundMessage("telegram", "chat456", "Response!", null);
 
         bus.publishOutbound(msg);
         OutboundMessage received = bus.subscribeOutbound(1, TimeUnit.SECONDS);

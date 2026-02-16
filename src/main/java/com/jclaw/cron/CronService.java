@@ -1,5 +1,10 @@
 package com.jclaw.cron;
 
+import com.cronutils.model.Cron;
+import com.cronutils.model.CronType;
+import com.cronutils.model.definition.CronDefinitionBuilder;
+import com.cronutils.model.time.ExecutionTime;
+import com.cronutils.parser.CronParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,9 +12,10 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZonedDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.stream.Collectors;
 
 /**
  * Service for managing scheduled cron jobs
@@ -17,12 +23,16 @@ import java.util.stream.Collectors;
 public class CronService {
     private static final Logger log = LoggerFactory.getLogger(CronService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final CronParser CRON_PARSER = new CronParser(
+        CronDefinitionBuilder.instanceDefinitionFor(CronType.UNIX)
+    );
 
     private final String storePath;
     private final JobHandler onJob;
     private final ConcurrentHashMap<String, CronJob> jobs;
     private final ScheduledExecutorService scheduler;
     private final ConcurrentHashMap<String, ScheduledFuture<?>> scheduledTasks;
+    private volatile boolean started = false;
 
     @FunctionalInterface
     public interface JobHandler {
@@ -35,7 +45,30 @@ public class CronService {
         this.jobs = new ConcurrentHashMap<>();
         this.scheduler = Executors.newScheduledThreadPool(4);
         this.scheduledTasks = new ConcurrentHashMap<>();
+        // Load persisted jobs immediately so CLI management commands work without start().
         loadStore();
+    }
+
+    /**
+     * Start the cron service - loads jobs and begins scheduling.
+     * Can be called multiple times safely (idempotent).
+     */
+    public void start() {
+        if (started) {
+            log.warn("CronService already started");
+            return;
+        }
+
+        started = true;
+        loadStore();  // Load jobs from storage and schedule enabled jobs.
+        log.info("CronService started with {} jobs", jobs.size());
+    }
+
+    /**
+     * Check if service is running
+     */
+    public boolean isRunning() {
+        return started;
     }
 
     /**
@@ -43,6 +76,16 @@ public class CronService {
      */
     public CronJob addJob(String name, String message, String command, boolean deliver,
                           Integer atSeconds, Integer everySeconds, String cronExpr,
+                          boolean deleteAfterRun) {
+        return addJob(name, message, command, deliver, null, null, atSeconds, everySeconds, cronExpr, deleteAfterRun);
+    }
+
+    /**
+     * Add a new cron job with optional delivery routing metadata
+     */
+    public CronJob addJob(String name, String message, String command, boolean deliver,
+                          String channel, String to, Integer atSeconds,
+                          Integer everySeconds, String cronExpr,
                           boolean deleteAfterRun) {
         String id = UUID.randomUUID().toString();
         long now = System.currentTimeMillis();
@@ -56,11 +99,22 @@ public class CronService {
             kind, atMs, everyMs, cronExpr, "UTC"
         );
 
+        String payloadKind = (command != null && !command.isBlank()) ? "command" : "message";
         CronJob.CronPayload payload = new CronJob.CronPayload(
-            "message", message, command, deliver, null, null
+            payloadKind, message, command, deliver, channel, to
         );
 
-        Long nextRunAtMs = atMs != null ? atMs : (everyMs != null ? now + everyMs : null);
+        Long nextRunAtMs;
+        if (atMs != null) {
+            nextRunAtMs = atMs;
+        } else if (everyMs != null) {
+            nextRunAtMs = now + everyMs;
+        } else if (cronExpr != null) {
+            nextRunAtMs = calculateNextCronExecution(cronExpr, now, schedule.tz());
+        } else {
+            nextRunAtMs = null;
+        }
+
         CronJob.CronJobState state = new CronJob.CronJobState(
             nextRunAtMs, null, null, null
         );
@@ -131,6 +185,11 @@ public class CronService {
             return;
         }
 
+        if (!started) {
+            log.debug("Service not started, job {} will be scheduled on start()", job.id());
+            return;
+        }
+
         cancelScheduledTask(job.id()); // Cancel existing if any
 
         long now = System.currentTimeMillis();
@@ -159,6 +218,41 @@ public class CronService {
                 TimeUnit.MILLISECONDS
             );
             scheduledTasks.put(job.id(), future);
+        } else if ("cron".equals(job.schedule().kind()) && job.schedule().expr() != null) {
+            // Cron expression - schedule next execution
+            ScheduledFuture<?> future = scheduler.schedule(
+                () -> executeJob(job),
+                delay,
+                TimeUnit.MILLISECONDS
+            );
+            scheduledTasks.put(job.id(), future);
+        }
+    }
+
+    /**
+     * Calculate next execution time from cron expression
+     */
+    private Long calculateNextCronExecution(String cronExpr, long fromMs, String timezone) {
+        try {
+            Cron cron = CRON_PARSER.parse(cronExpr);
+            ExecutionTime executionTime = ExecutionTime.forCron(cron);
+
+            ZoneId zoneId = timezone != null ? ZoneId.of(timezone) : ZoneId.of("UTC");
+            ZonedDateTime from = ZonedDateTime.ofInstant(
+                java.time.Instant.ofEpochMilli(fromMs),
+                zoneId
+            );
+
+            Optional<ZonedDateTime> nextExecution = executionTime.nextExecution(from);
+            if (nextExecution.isPresent()) {
+                return nextExecution.get().toInstant().toEpochMilli();
+            }
+
+            log.warn("No next execution found for cron: {}", cronExpr);
+            return null;
+        } catch (Exception e) {
+            log.error("Failed to parse cron expression: {}", cronExpr, e);
+            return null;
         }
     }
 
@@ -191,6 +285,12 @@ public class CronService {
         Long nextRunAtMs = null;
         if ("every".equals(job.schedule().kind()) && job.schedule().everyMs() != null) {
             nextRunAtMs = lastRunAtMs + job.schedule().everyMs();
+        } else if ("cron".equals(job.schedule().kind()) && job.schedule().expr() != null) {
+            nextRunAtMs = calculateNextCronExecution(
+                job.schedule().expr(),
+                lastRunAtMs,
+                job.schedule().tz()
+            );
         }
 
         CronJob.CronJobState newState = new CronJob.CronJobState(
@@ -204,6 +304,11 @@ public class CronService {
 
         jobs.put(jobId, updated);
         saveStore();
+
+        // Reschedule cron jobs for next execution
+        if ("cron".equals(job.schedule().kind()) && nextRunAtMs != null) {
+            scheduleJob(updated);
+        }
     }
 
     private void cancelScheduledTask(String jobId) {
@@ -218,6 +323,7 @@ public class CronService {
      */
     private void loadStore() {
         Path path = Path.of(storePath);
+        jobs.clear();
         if (!Files.exists(path)) {
             return;
         }
@@ -252,9 +358,26 @@ public class CronService {
         }
     }
 
+    /**
+     * Stop the cron service - cancels all scheduled tasks and shuts down scheduler.
+     */
     public void shutdown() {
+        if (!started) {
+            log.debug("CronService not started, nothing to shutdown");
+            return;
+        }
+
+        // Cancel all scheduled tasks
+        for (ScheduledFuture<?> future : scheduledTasks.values()) {
+            future.cancel(false);
+        }
+        scheduledTasks.clear();
+
+        // Shutdown scheduler
         scheduler.shutdownNow();
+        started = false;
+        log.info("CronService stopped");
     }
 
-    private static record CronStore(int version, List<CronJob> jobs) {}
+    private record CronStore(int version, List<CronJob> jobs) {}
 }

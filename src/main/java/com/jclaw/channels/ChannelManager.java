@@ -1,12 +1,15 @@
 package com.jclaw.channels;
 
 import com.jclaw.bus.MessageBus;
+import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
+import com.jclaw.runtime.ExecutionContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -30,6 +33,8 @@ public class ChannelManager {
      * Initialize channels based on configuration
      */
     public void initializeChannels() {
+        List<String> failures = new ArrayList<>();
+
         if (config.channels() == null) {
             log.info("No channels configured");
             return;
@@ -37,61 +42,142 @@ public class ChannelManager {
 
         // Initialize Telegram if enabled
         if (config.channels().telegram() != null && config.channels().telegram().enabled()) {
-            try {
-                TelegramChannel telegram = new TelegramChannel(
+            if (!hasText(config.channels().telegram().token())) {
+                failures.add("telegram=token is required when channel is enabled");
+            } else {
+                initializeChannel("telegram", () -> new TelegramChannel(
                     config.channels().telegram(),
                     messageBus
-                );
-                channels.put("telegram", telegram);
-                log.info("Telegram channel initialized");
-            } catch (Exception e) {
-                log.error("Failed to initialize Telegram channel", e);
+                ), failures);
             }
         }
 
         // Initialize Discord if enabled
         if (config.channels().discord() != null && config.channels().discord().enabled()) {
-            try {
-                DiscordChannel discord = new DiscordChannel(
+            if (!hasText(config.channels().discord().token())) {
+                failures.add("discord=token is required when channel is enabled");
+            } else {
+                initializeChannel("discord", () -> new DiscordChannel(
                     config.channels().discord(),
                     messageBus
-                );
-                channels.put("discord", discord);
-                log.info("Discord channel initialized");
-            } catch (Exception e) {
-                log.error("Failed to initialize Discord channel", e);
+                ), failures);
             }
         }
 
-        // Future: Slack, WhatsApp, etc.
+        // Initialize Slack if enabled
+        if (config.channels().slack() != null && config.channels().slack().enabled()) {
+            if (!hasText(config.channels().slack().botToken()) || !hasText(config.channels().slack().appToken())) {
+                failures.add("slack=bot_token and app_token are required when channel is enabled");
+            } else {
+                initializeChannel("slack", () -> new SlackChannel(
+                    config.channels().slack(),
+                    messageBus
+                ), failures);
+            }
+        }
+
+        // Initialize WhatsApp if enabled
+        if (config.channels().whatsapp() != null && config.channels().whatsapp().enabled()) {
+            if (!hasText(config.channels().whatsapp().bridgeUrl())) {
+                failures.add("whatsapp=bridge_url is required when channel is enabled");
+            } else {
+                initializeChannel("whatsapp", () -> new WhatsAppChannel(
+                    config.channels().whatsapp(),
+                    messageBus
+                ), failures);
+            }
+        }
+
+        if (!failures.isEmpty()) {
+            throw new IllegalStateException("Channel initialization failed: " + String.join("; ", failures));
+        }
     }
 
     /**
      * Start all initialized channels
      */
     public void startAll() {
+        startAll(ExecutionContext.none());
+    }
+
+    public void startAll(ExecutionContext context) {
+        ExecutionContext lifecycleContext = context == null ? ExecutionContext.none() : context;
+        List<String> failures = new ArrayList<>();
+
         channels.forEach((name, channel) -> {
             try {
-                channel.start();
+                lifecycleContext.throwIfCancelled();
+                channel.start(lifecycleContext);
                 log.info("Started channel: {}", name);
+            } catch (java.util.concurrent.CancellationException e) {
+                String detail = e.getMessage() == null || e.getMessage().isBlank()
+                    ? "startup cancelled"
+                    : e.getMessage();
+                failures.add(name + "=" + detail);
             } catch (Exception e) {
-                log.error("Failed to start channel: {}", name, e);
+                String detail = firstMeaningfulMessage(e);
+                log.error("Failed to start channel {}: {}", name, detail);
+                log.debug("Channel start failure details for {}", name, e);
+                failures.add(name + "=" + detail);
             }
         });
+
+        if (!failures.isEmpty()) {
+            throw new IllegalStateException("Channel startup failed: " + String.join("; ", failures));
+        }
     }
 
     /**
      * Stop all running channels
      */
     public void stopAll() {
+        stopAll(ExecutionContext.none());
+    }
+
+    public void stopAll(ExecutionContext context) {
+        ExecutionContext lifecycleContext = context == null ? ExecutionContext.none() : context;
         channels.forEach((name, channel) -> {
             try {
-                channel.stop();
+                channel.stop(lifecycleContext);
                 log.info("Stopped channel: {}", name);
             } catch (Exception e) {
                 log.error("Error stopping channel: {}", name, e);
             }
         });
+    }
+
+    /**
+     * Dispatch outbound message to the target channel.
+     */
+    public boolean dispatchOutbound(OutboundMessage message) {
+        if (message == null || message.channel() == null || message.channel().isBlank()) {
+            return false;
+        }
+
+        Channel channel = channels.get(message.channel());
+        if (channel == null) {
+            log.warn("Unknown channel for outbound message: {}", message.channel());
+            return false;
+        }
+
+        try {
+            channel.send(message);
+            return true;
+        } catch (Exception e) {
+            log.error("Failed to send outbound message to channel: {}", message.channel(), e);
+            return false;
+        }
+    }
+
+    /**
+     * Register a channel instance under the provided name.
+     * Useful for tests and runtime extensions.
+     */
+    public void registerChannel(String name, Channel channel) {
+        if (name == null || name.isBlank() || channel == null) {
+            return;
+        }
+        channels.put(name, channel);
     }
 
     /**
@@ -115,5 +201,41 @@ public class ChannelManager {
         return (int) channels.values().stream()
             .filter(Channel::isRunning)
             .count();
+    }
+
+    private void initializeChannel(String name, Supplier<Channel> factory, List<String> failures) {
+        try {
+            Channel channel = factory.get();
+            channels.put(name, channel);
+            log.info("{} channel initialized", capitalize(name));
+        } catch (Exception e) {
+            String detail = firstMeaningfulMessage(e);
+            log.error("Failed to initialize {} channel: {}", capitalize(name), detail);
+            log.debug("Channel initialization failure details for {}", capitalize(name), e);
+            failures.add(name + "=" + detail);
+        }
+    }
+
+    private static String firstMeaningfulMessage(Throwable throwable) {
+        Throwable cursor = throwable;
+        while (cursor != null) {
+            String message = cursor.getMessage();
+            if (message != null && !message.isBlank()) {
+                return message;
+            }
+            cursor = cursor.getCause();
+        }
+        return throwable == null ? "unknown error" : throwable.getClass().getSimpleName();
+    }
+
+    private static String capitalize(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return Character.toUpperCase(value.charAt(0)) + value.substring(1);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 }

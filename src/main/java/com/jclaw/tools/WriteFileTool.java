@@ -57,7 +57,7 @@ public class WriteFileTool implements Tool {
             Files.createDirectories(targetPath.getParent());
             Files.writeString(targetPath, content);
 
-            return ToolResult.success("File written successfully: " + pathStr);
+            return ToolResult.silent("File written successfully: " + pathStr);
         } catch (Exception e) {
             return ToolResult.error("Failed to write file: " + e.getMessage());
         }

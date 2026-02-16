@@ -16,7 +16,7 @@ public record CronJob(
     @JsonProperty("updatedAtMs") long updatedAtMs,
     @JsonProperty("deleteAfterRun") boolean deleteAfterRun
 ) {
-    public static record CronSchedule(
+    public record CronSchedule(
         String kind,
         @JsonProperty("atMs") Long atMs,
         @JsonProperty("everyMs") Long everyMs,
@@ -24,7 +24,7 @@ public record CronJob(
         String tz
     ) {}
 
-    public static record CronPayload(
+    public record CronPayload(
         String kind,
         String message,
         String command,
@@ -33,7 +33,7 @@ public record CronJob(
         String to
     ) {}
 
-    public static record CronJobState(
+    public record CronJobState(
         @JsonProperty("nextRunAtMs") Long nextRunAtMs,
         @JsonProperty("lastRunAtMs") Long lastRunAtMs,
         @JsonProperty("lastStatus") String lastStatus,

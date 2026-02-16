@@ -18,8 +18,8 @@ class WebFetchToolTest {
         Map<String, Object> args = Map.of();
         ToolResult result = tool.execute(args);
 
-        assertFalse(result.isSuccess());
-        assertTrue(result.content().contains("url is required"));
+        assertFalse(!result.isError());
+        assertTrue(result.forLLM().contains("url is required"));
     }
 
     @Test
@@ -28,7 +28,7 @@ class WebFetchToolTest {
         Map<String, Object> args = Map.of("url", "not-a-url");
         ToolResult result = tool.execute(args);
 
-        assertFalse(result.isSuccess());
+        assertFalse(!result.isError());
     }
 
     @Test
@@ -37,7 +37,7 @@ class WebFetchToolTest {
         Map<String, Object> args = Map.of("url", "file:///etc/passwd");
         ToolResult result = tool.execute(args);
 
-        assertFalse(result.isSuccess());
-        assertTrue(result.content().contains("only http/https"));
+        assertFalse(!result.isError());
+        assertTrue(result.forLLM().contains("only http/https"));
     }
 }
