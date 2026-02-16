@@ -122,6 +122,78 @@ The config file at `~/.jclaw/config.json` controls all settings:
 }
 ```
 
+Environment variable overrides are applied after file load, matching PicoClaw-style overlay behavior.
+Supported prefixes:
+- `JCLAW_` (preferred)
+- `PICOCLAW_` (compatibility alias)
+
+Example:
+```bash
+export JCLAW_AGENTS_DEFAULTS_MODEL=gpt-4o-mini
+export JCLAW_PROVIDERS_OPENAI_API_KEY=your-openai-key
+java -jar target/jclaw-1.0.0-SNAPSHOT.jar agent -m "hello"
+```
+
+### Unified Provider Backends
+JClaw now uses a shared provider orchestration path for:
+- `claude-cli` / `claude-code` / `claudecode`
+- `openai` with `auth_method: oauth|token` (routes to Codex backend)
+- `github_copilot` / `copilot`
+
+`UnifiedBackendProvider` normalizes messages/tools/options once, calls a backend adapter (`ClaudeCodeBackend`, `CodexBackend`, `GitHubCopilotBackend`), then maps responses back to the core `LLMProvider` format.
+
+#### Claude Code (CLI) example
+```json
+{
+  "agents": {
+    "defaults": {
+      "provider": "claude-cli",
+      "model": "claude-code"
+    }
+  }
+}
+```
+
+#### Codex via OpenAI auth_method example
+```json
+{
+  "agents": {
+    "defaults": {
+      "provider": "openai",
+      "model": "gpt-4o"
+    }
+  },
+  "providers": {
+    "openai": {
+      "auth_method": "oauth"
+    }
+  }
+}
+```
+
+Store token metadata for Codex selection:
+```bash
+java -jar target/jclaw-1.0.0-SNAPSHOT.jar auth login --provider openai --token <token> --method oauth --account-id <chatgpt-account-id>
+```
+
+#### GitHub Copilot example
+```json
+{
+  "agents": {
+    "defaults": {
+      "provider": "github_copilot",
+      "model": "gpt-4.1"
+    }
+  },
+  "providers": {
+    "github_copilot": {
+      "api_base": "localhost:4321",
+      "connect_mode": "grpc"
+    }
+  }
+}
+```
+
 ## Workspace Structure
 
 ```
