@@ -1,0 +1,177 @@
+package com.jclaw.providers.backends;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.providers.backends.http.HttpJsonClient;
+import com.jclaw.providers.unified.UnifiedProviderRequest;
+import com.jclaw.providers.unified.UnifiedProviderResponse;
+import com.jclaw.runtime.ExecutionContext;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CodexBackendTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Test
+    void sendsRequestsToResponsesEndpointWithExpectedHeadersAndPayload() throws Exception {
+        CapturingHttpJsonClient client = new CapturingHttpJsonClient(
+            """
+            {
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "content": [
+                    {"type": "output_text", "text": "Hi from Codex"}
+                  ]
+                }
+              ]
+            }
+            """
+        );
+
+        CodexBackend backend = new CodexBackend(
+            "https://chatgpt.com/backend-api/codex",
+            "test-token",
+            "acc-123",
+            client
+        );
+
+        backend.generate(sampleRequest(), ExecutionContext.none());
+
+        assertEquals("https://chatgpt.com/backend-api/codex/responses", client.url);
+        assertEquals("Bearer test-token", client.headers.get("Authorization"));
+        assertEquals("acc-123", client.headers.get("Chatgpt-Account-Id"));
+        assertNotNull(client.payload);
+        assertEquals("gpt-4o", client.payload.get("model"));
+        assertEquals(false, client.payload.get("store"));
+
+        List<?> input = castList(client.payload.get("input"));
+        assertFalse(input.isEmpty());
+
+        List<?> tools = castList(client.payload.get("tools"));
+        assertEquals(1, tools.size());
+        Map<?, ?> tool = castMap(tools.getFirst());
+        assertEquals("function", tool.get("type"));
+    }
+
+    @Test
+    void parsesOutputTextAndFunctionCalls() throws Exception {
+        CapturingHttpJsonClient client = new CapturingHttpJsonClient(
+            """
+            {
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "content": [
+                    {"type": "output_text", "text": "Checking weather."}
+                  ]
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_1",
+                  "name": "get_weather",
+                  "arguments": "{\\"city\\":\\"SF\\"}"
+                }
+              ]
+            }
+            """
+        );
+
+        CodexBackend backend = new CodexBackend("https://chatgpt.com/backend-api/codex", "test-token", null, client);
+        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+
+        assertEquals("Checking weather.", response.content());
+        assertEquals("tool_calls", response.stopReason());
+        assertEquals(1, response.toolCalls().size());
+        assertEquals("call_1", response.toolCalls().getFirst().id());
+        assertEquals("get_weather", response.toolCalls().getFirst().name());
+        assertEquals("SF", response.toolCalls().getFirst().arguments().get("city"));
+    }
+
+    @Test
+    void mapsIncompleteStatusToMaxTokens() throws Exception {
+        CapturingHttpJsonClient client = new CapturingHttpJsonClient(
+            """
+            {
+              "status": "incomplete",
+              "output": [
+                {
+                  "type": "message",
+                  "content": [
+                    {"type": "output_text", "text": "Partial response"}
+                  ]
+                }
+              ]
+            }
+            """
+        );
+
+        CodexBackend backend = new CodexBackend("https://chatgpt.com/backend-api/codex", "test-token", null, client);
+        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+        assertEquals("max_tokens", response.stopReason());
+    }
+
+    private static UnifiedProviderRequest sampleRequest() {
+        return new UnifiedProviderRequest(
+            List.of(
+                new UnifiedProviderRequest.RequestMessage("system", "You are helpful", List.of(), null),
+                new UnifiedProviderRequest.RequestMessage("user", "Hello", List.of(), null)
+            ),
+            List.of(
+                new UnifiedProviderRequest.RequestTool(
+                    "get_weather",
+                    "Get weather",
+                    Map.of(
+                        "type", "object",
+                        "properties", Map.of("city", Map.of("type", "string"))
+                    )
+                )
+            ),
+            "gpt-4o",
+            Map.of("max_tokens", 2048, "temperature", 0.2)
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<?> castList(Object value) {
+        return (List<?>) value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<?, ?> castMap(Object value) {
+        return (Map<?, ?>) value;
+    }
+
+    private static final class CapturingHttpJsonClient extends HttpJsonClient {
+        private final JsonNode response;
+        private String url;
+        private Map<String, String> headers;
+        private Map<String, Object> payload;
+
+        private CapturingHttpJsonClient(String responseJson) throws Exception {
+            this.response = MAPPER.readTree(responseJson);
+        }
+
+        @Override
+        public JsonNode postJson(
+            String url,
+            Map<String, String> headers,
+            Map<String, Object> payload,
+            ExecutionContext context
+        ) {
+            this.url = url;
+            this.headers = headers;
+            this.payload = payload;
+            return response;
+        }
+    }
+}
