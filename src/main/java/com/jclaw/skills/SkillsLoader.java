@@ -2,6 +2,7 @@ package com.jclaw.skills;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.jclaw.util.JsonMappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,7 +20,7 @@ import java.util.stream.Stream;
  */
 public class SkillsLoader {
     private static final Logger log = LoggerFactory.getLogger(SkillsLoader.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMappers.json();
     private static final Pattern FRONTMATTER_PATTERN = Pattern.compile("^---\\n(.*?)\\n---", Pattern.DOTALL);
 
     private final String workspace;

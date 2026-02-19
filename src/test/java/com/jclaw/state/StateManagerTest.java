@@ -1,13 +1,21 @@
 package com.jclaw.state;
 
-import com.jclaw.Main;
+import com.jclaw.cli.GatewayCommand;
+import com.jclaw.util.JsonMappers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StateManagerTest {
@@ -61,15 +69,52 @@ class StateManagerTest {
     }
 
     @Test
-    void testInternalChannelsExcludedFromStateRecordingMethod() throws Exception {
-        Method method = Main.class.getDeclaredMethod("shouldRecordLastChannel", String.class);
-        method.setAccessible(true);
+    void testInternalChannelsExcludedFromStateRecordingMethod() {
+        assertFalse(GatewayCommand.shouldRecordLastChannel("cli"));
+        assertFalse(GatewayCommand.shouldRecordLastChannel("system"));
+        assertFalse(GatewayCommand.shouldRecordLastChannel("subagent"));
+        assertTrue(GatewayCommand.shouldRecordLastChannel("telegram"));
+        assertTrue(GatewayCommand.shouldRecordLastChannel("discord"));
+    }
 
-        assertFalse((Boolean) method.invoke(null, "cli"));
-        assertFalse((Boolean) method.invoke(null, "system"));
-        assertFalse((Boolean) method.invoke(null, "subagent"));
-        assertTrue((Boolean) method.invoke(null, "telegram"));
-        assertTrue((Boolean) method.invoke(null, "discord"));
+    @Test
+    void testConcurrentWritesAreSafeAndPersistable(@TempDir Path tempDir) throws Exception {
+        StateManager m1 = new StateManager(tempDir.toString());
+        StateManager m2 = new StateManager(tempDir.toString());
+
+        var pool = Executors.newFixedThreadPool(8);
+        List<Future<?>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < 100; i++) {
+                final int index = i;
+                futures.add(pool.submit((Callable<Void>) () -> {
+                    if (index % 2 == 0) {
+                        m1.setLastChannel("channel-" + index);
+                    } else {
+                        m2.setLastChatID("chat-" + index);
+                    }
+                    return null;
+                }));
+            }
+
+            for (Future<?> future : futures) {
+                future.get(2, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdown();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+
+        StateManager reader = new StateManager(tempDir.toString());
+        assertNotNull(reader.getLastChannel());
+        assertNotNull(reader.getLastChatID());
+
+        Path stateFile = tempDir.resolve("state").resolve("state.json");
+        String rawState = Files.readString(stateFile);
+        var mapper = JsonMappers.json();
+        Map<?, ?> parsed = mapper.readValue(rawState, Map.class);
+        assertTrue(parsed.containsKey("last_channel"));
+        assertTrue(parsed.containsKey("last_chat_id"));
     }
 
 }

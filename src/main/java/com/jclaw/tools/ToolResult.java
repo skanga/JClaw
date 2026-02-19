@@ -6,7 +6,6 @@ import java.util.Map;
 /**
  * Structured result from tool execution with rich semantics.
  * <p>
- * Matches Go's picoclaw/pkg/tools/result.go architecture with:
  * - Separate content for LLM vs user
  * - Silent operations (no user spam)
  * - Async/background task support

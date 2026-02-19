@@ -5,6 +5,8 @@ import com.jclaw.cron.CronService;
 
 import java.util.List;
 import java.util.Map;
+import static com.jclaw.util.TextUtils.asString;
+import static com.jclaw.util.TextUtils.hasText;
 
 /**
  * Tool for scheduling and managing cron jobs from the agent loop.
@@ -126,7 +128,7 @@ public class CronTool implements Tool, ContextualTool {
             cronExpr = null;
         }
 
-        boolean deliver = asBoolean(args.get("deliver"), true);
+        boolean deliver = asBoolean(args.get("deliver"), false);
         if (hasText(command)) {
             deliver = false;
         }
@@ -232,14 +234,6 @@ public class CronTool implements Tool, ContextualTool {
             return Boolean.parseBoolean(text.trim());
         }
         return defaultValue;
-    }
-
-    private String asString(Object value) {
-        return value == null ? null : value.toString();
-    }
-
-    private boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     private String truncate(String value, int maxLen) {

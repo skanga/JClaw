@@ -7,9 +7,13 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.session.SessionManager;
 import com.jclaw.tools.*;
+import com.jclaw.util.ProviderErrors;
+import com.jclaw.util.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -86,7 +90,7 @@ public class AgentLoop {
         registry.register(new WebFetchTool(50000));
 
         // Transcription tool (Groq)
-        registerTranscriptionTool(registry, config);
+        registerTranscriptionTool(workspace, registry, config);
 
         // Direct message tool for explicit user notifications.
         registry.register(messageTool);
@@ -94,14 +98,15 @@ public class AgentLoop {
         return registry;
     }
 
-    private void registerTranscriptionTool(ToolRegistry registry, Config config) {
+    private void registerTranscriptionTool(String workspace, ToolRegistry registry, Config config) {
         if (config.providers() == null || config.providers().groq() == null) {
             return;
         }
 
         String groqApiKey = config.providers().groq().apiKey();
         if (groqApiKey != null && !groqApiKey.isEmpty()) {
-            registry.register(new TranscriptionTool(groqApiKey));
+            boolean restrict = config.agents().defaults().restrictToWorkspace();
+            registry.register(new TranscriptionTool(groqApiKey, workspace, restrict));
             log.info("Transcription tool registered (Groq)");
         }
     }
@@ -152,9 +157,9 @@ public class AgentLoop {
         boolean providerFailed = false;
         try {
             finalContent = runLLMIterationLoop(messages, sessionKey, requestContext);
-        } catch (ProviderCallFailedException e) {
+        } catch (ProviderErrors.ProviderCallFailedException e) {
             providerFailed = true;
-            finalContent = formatProviderFailureMessage(e.getMessage());
+            finalContent = ProviderErrors.formatProviderFailureMessage(e.getMessage());
             log.error("Provider call failed for session {}: {}", sessionKey, e.getMessage());
         } catch (CancellationException e) {
             providerFailed = true;
@@ -214,9 +219,9 @@ public class AgentLoop {
         boolean providerFailed = false;
         try {
             finalContent = runLLMIterationLoop(messages, heartbeatSessionKey, requestContext);
-        } catch (ProviderCallFailedException e) {
+        } catch (ProviderErrors.ProviderCallFailedException e) {
             providerFailed = true;
-            finalContent = formatProviderFailureMessage(e.getMessage());
+            finalContent = ProviderErrors.formatProviderFailureMessage(e.getMessage());
             log.error("Heartbeat provider call failed: {}", e.getMessage());
         } catch (CancellationException e) {
             providerFailed = true;
@@ -248,7 +253,7 @@ public class AgentLoop {
      * Continues calling LLM -> execute tools -> add results -> repeat until no more tool calls.
      */
     private String runLLMIterationLoop(List<Message> messages, String sessionKey, ExecutionContext context) {
-        List<Message> workingMessages = new java.util.ArrayList<>(messages);
+        List<Message> workingMessages = new ArrayList<>(messages);
         String finalContent = "";
         int iteration = 0;
         ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
@@ -265,10 +270,12 @@ public class AgentLoop {
                 requestContext
             );
             if (response == null) {
-                throw new ProviderCallFailedException("provider returned an empty response");
+                throw new ProviderErrors.ProviderCallFailedException("provider returned an empty response");
             }
-            if (isErrorStopReason(response.stopReason())) {
-                throw new ProviderCallFailedException(normalizeProviderError(response.content()));
+            if (ProviderErrors.isErrorStopReason(response.stopReason())) {
+                throw new ProviderErrors.ProviderCallFailedException(
+                    ProviderErrors.normalizeProviderError(response.content())
+                );
             }
 
             // Check if LLM wants to use tools
@@ -387,6 +394,20 @@ public class AgentLoop {
         return toolRegistry.count();
     }
 
+    public void shutdown() {
+        for (Tool tool : toolRegistry.getAllTools()) {
+            if (tool == null) {
+                continue;
+            }
+
+            try {
+                tool.shutdown();
+            } catch (Exception e) {
+                log.error("Tool shutdown failed: {}", tool.name(), e);
+            }
+        }
+    }
+
     /**
      * Register a tool with the agent
      * Useful for testing and dynamic tool registration
@@ -483,7 +504,7 @@ public class AgentLoop {
             return;
         }
 
-        if (!hasText(task.originChannel) || !hasText(task.originChatId)) {
+        if (!TextUtils.hasText(task.originChannel) || !TextUtils.hasText(task.originChatId)) {
             log.warn("Async spawn completion missing delivery target for task {}", task.id);
             return;
         }
@@ -496,10 +517,10 @@ public class AgentLoop {
     }
 
     private String buildSessionKey(String channel, String chatId, String fallbackTaskId) {
-        if (hasText(channel) && hasText(chatId)) {
+        if (TextUtils.hasText(channel) && TextUtils.hasText(chatId)) {
             return channel + ":" + chatId;
         }
-        String taskId = hasText(fallbackTaskId) ? fallbackTaskId : "unknown";
+        String taskId = TextUtils.hasText(fallbackTaskId) ? fallbackTaskId : "unknown";
         return "subagent:" + taskId;
     }
 
@@ -537,7 +558,7 @@ public class AgentLoop {
         List<Message> toSummarize = history.subList(0, history.size() - SUMMARY_KEEP_LAST);
         int maxMessageTokens = Math.max(1, contextWindow / 2);
         boolean omitted = false;
-        List<Message> validMessages = new java.util.ArrayList<>();
+        List<Message> validMessages = new ArrayList<>();
 
         for (Message message : toSummarize) {
             if (!isSummarizableRole(message.role())) {
@@ -615,13 +636,13 @@ public class AgentLoop {
 
     private String callSummarizer(String prompt) {
         try {
-            ExecutionContext summarizerContext = ExecutionContext.withTimeout(java.time.Duration.ofSeconds(30));
+            ExecutionContext summarizerContext = ExecutionContext.withTimeout(Duration.ofSeconds(30));
             LLMProvider.LLMResponse response = provider.generate(
                 List.of(new Message("user", prompt)),
                 List.of(),
                 summarizerContext
             );
-            if (response == null || isErrorStopReason(response.stopReason())) {
+            if (response == null || ProviderErrors.isErrorStopReason(response.stopReason())) {
                 return "";
             }
             return response.content() == null ? "" : response.content().strip();
@@ -637,6 +658,7 @@ public class AgentLoop {
     private int estimateTokens(List<Message> messages) {
         int total = 0;
         for (Message message : messages) {
+            // Go parity: utf8.RuneCountInString(content) / 3
             total += estimateTokens(message.content()) / 3;
         }
         return total;
@@ -646,6 +668,8 @@ public class AgentLoop {
         if (value == null || value.isBlank()) {
             return 0;
         }
+        // Use code points (runes), not UTF-16 unit length, so supplementary CJK chars
+        // are not double-counted.
         return value.codePointCount(0, value.length());
     }
 
@@ -654,19 +678,10 @@ public class AgentLoop {
     }
 
     private String sanitizeThreadName(String sessionKey) {
-        if (!hasText(sessionKey)) {
+        if (!TextUtils.hasText(sessionKey)) {
             return "default";
         }
         return sessionKey.replace(':', '_').replace('/', '_').replace('\\', '_');
-    }
-
-    private boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private String formatProviderFailureMessage(String detail) {
-        String normalized = normalizeProviderError(detail);
-        return "LLM call failed: " + normalized;
     }
 
     private String formatCancellationMessage(String detail) {
@@ -674,28 +689,5 @@ public class AgentLoop {
             return "Request cancelled.";
         }
         return "Request cancelled: " + detail;
-    }
-
-    private static boolean isErrorStopReason(String stopReason) {
-        return stopReason != null && "error".equalsIgnoreCase(stopReason.strip());
-    }
-
-    private static String normalizeProviderError(String content) {
-        if (content == null || content.isBlank()) {
-            return "provider returned an unspecified error";
-        }
-
-        String normalized = content.strip();
-        if (normalized.regionMatches(true, 0, "error:", 0, 6)) {
-            normalized = normalized.substring(6).strip();
-        }
-
-        return normalized.isEmpty() ? "provider returned an unspecified error" : normalized;
-    }
-
-    private static final class ProviderCallFailedException extends RuntimeException {
-        private ProviderCallFailedException(String message) {
-            super(message == null || message.isBlank() ? "provider call failed" : message);
-        }
     }
 }

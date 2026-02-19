@@ -74,6 +74,21 @@ class SpawnToolTest {
     }
 
     @Test
+    void testSpawnRejectsNonStringTask() {
+        LLMProvider mockProvider = (messages, tools) ->
+            new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
+
+        ToolRegistry registry = new ToolRegistry();
+        SpawnTool spawn = new SpawnTool(mockProvider, registry);
+        ToolResult result = spawn.execute(Map.of("task", Map.of("name", "test")));
+
+        assertFalse(!result.isError());
+        assertTrue(result.forLLM().contains("task is required"));
+
+        spawn.shutdown();
+    }
+
+    @Test
     void testCompletionCallbackInvoked() throws Exception {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("Subagent done", List.of(), "end_turn");

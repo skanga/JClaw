@@ -22,14 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ClaudeCodeBackendTest {
 
     @Test
-    void includesRequiredFlagsSystemPromptAndModel() throws Exception {
+    void excludesDangerousPermissionByDefault() throws Exception {
         RecordingRunner runner = new RecordingRunner();
         runner.result = new ProcessRunner.ProcessResult(
             0,
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude-bin", "/tmp/workspace", runner);
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude-bin", "/tmp/workspace", false, runner);
 
         backend.generate(requestWithSystemPromptAndTools("claude-sonnet-4"), ExecutionContext.none());
 
@@ -38,7 +38,7 @@ class ClaudeCodeBackendTest {
         assertTrue(runner.args.contains("-p"));
         assertTrue(runner.args.contains("--output-format"));
         assertTrue(runner.args.contains("json"));
-        assertTrue(runner.args.contains("--dangerously-skip-permissions"));
+        assertFalse(runner.args.contains("--dangerously-skip-permissions"));
         assertTrue(runner.args.contains("--no-chrome"));
         assertTrue(runner.args.contains("--system-prompt"));
         assertTrue(runner.args.contains("--model"));
@@ -49,6 +49,21 @@ class ClaudeCodeBackendTest {
     }
 
     @Test
+    void includesDangerousPermissionWhenEnabled() throws Exception {
+        RecordingRunner runner = new RecordingRunner();
+        runner.result = new ProcessRunner.ProcessResult(
+            0,
+            "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
+            ""
+        );
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude-bin", "/tmp/workspace", true, runner);
+
+        backend.generate(requestWithSystemPromptAndTools("claude-sonnet-4"), ExecutionContext.none());
+
+        assertTrue(runner.args.contains("--dangerously-skip-permissions"));
+    }
+
+    @Test
     void skipsModelFlagForClaudeCodeModel() throws Exception {
         RecordingRunner runner = new RecordingRunner();
         runner.result = new ProcessRunner.ProcessResult(
@@ -56,7 +71,7 @@ class ClaudeCodeBackendTest {
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", runner);
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
 
         backend.generate(requestWithSystemPromptAndTools("claude-code"), ExecutionContext.none());
 
@@ -73,7 +88,7 @@ class ClaudeCodeBackendTest {
             """,
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", runner);
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
 
         UnifiedProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
 
@@ -87,10 +102,31 @@ class ClaudeCodeBackendTest {
     }
 
     @Test
+    void handlesToolCallArgumentsContainingBraces() throws Exception {
+        RecordingRunner runner = new RecordingRunner();
+        runner.result = new ProcessRunner.ProcessResult(
+            0,
+            "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Check braces.\\\\n{\\\"tool_calls\\\":[{\\\"id\\\":\\\"call_1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":\\\"{\\\\\\\"path\\\\\\\":\\\\\\\"/tmp/{repo}/x\\\\\\\"}\\\"}}]}\",\"session_id\":\"s1\"}",
+            ""
+        );
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+
+        UnifiedProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
+
+        assertEquals("tool_calls", response.stopReason());
+        assertEquals("Check braces.", response.content());
+        assertEquals(1, response.toolCalls().size());
+        UnifiedToolCall call = response.toolCalls().getFirst();
+        assertEquals("call_1", call.id());
+        assertEquals("read_file", call.name());
+        assertEquals("/tmp/{repo}/x", call.arguments().get("path"));
+    }
+
+    @Test
     void mapsNonZeroExitAndStderrToError() {
         RecordingRunner runner = new RecordingRunner();
         runner.result = new ProcessRunner.ProcessResult(1, "", "rate limited");
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", runner);
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
 
         RuntimeException error = assertThrows(
             RuntimeException.class,
@@ -109,7 +145,7 @@ class ClaudeCodeBackendTest {
                 Thread.sleep(5);
             }
         };
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", runner);
+        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
         ExecutionContext context = ExecutionContext.withTimeout(Duration.ofMillis(30));
 
         assertThrows(

@@ -5,6 +5,7 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
 import java.util.List;
+import java.util.Map;
 
 public interface LLMProvider {
     /**
@@ -28,12 +29,24 @@ public interface LLMProvider {
     record LLMResponse(
         String content,
         List<ToolCall> toolCalls,
-        String stopReason
+        String stopReason,
+        UsageInfo usage
+    ) {
+        /** Convenience constructor for responses without usage info. */
+        public LLMResponse(String content, List<ToolCall> toolCalls, String stopReason) {
+            this(content, toolCalls, stopReason, null);
+        }
+    }
+
+    record UsageInfo(
+        int promptTokens,
+        int completionTokens,
+        int totalTokens
     ) {}
 
     record ToolCall(
         String id,
         String name,
-        java.util.Map<String, Object> arguments
+        Map<String, Object> arguments
     ) {}
 }

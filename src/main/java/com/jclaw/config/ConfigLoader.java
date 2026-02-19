@@ -1,23 +1,24 @@
 package com.jclaw.config;
 
+import com.jclaw.util.JsonMappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 public class ConfigLoader {
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-        .registerModule(new JavaTimeModule())
+    private static final ObjectMapper MAPPER = JsonMappers.jsonWithJavaTime()
+        .copy()
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
 
     public static Config load(Path configPath) throws IOException {
@@ -54,10 +55,7 @@ public class ConfigLoader {
     }
 
     public static Config createDefault() {
-        return new Config(
-            new Config.AgentsConfig(Config.AgentDefaults.createDefault()),
-            null, null, null, null, null, null
-        );
+        return Config.createDefault();
     }
 
     public static Path getDefaultConfigPath() {
@@ -86,7 +84,7 @@ public class ConfigLoader {
             }
         }
 
-        if (config != null && config.heartbeat() != null && config.heartbeat().interval() <= 0) {
+        if (config != null && config.heartbeat() != null && config.heartbeat().enabled() && config.heartbeat().interval() <= 0) {
             errors.add("heartbeat.interval must be > 0");
         }
 
@@ -122,7 +120,8 @@ public class ConfigLoader {
     }
 
     private static void deepMerge(ObjectNode target, ObjectNode source) {
-        source.fields().forEachRemaining(entry -> {
+        Iterator <Map.Entry<String, JsonNode>> fieldNames = source.properties().iterator();
+        fieldNames.forEachRemaining(entry -> {
             String key = entry.getKey();
             JsonNode sourceValue = entry.getValue();
             JsonNode targetValue = target.get(key);

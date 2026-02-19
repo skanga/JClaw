@@ -1,14 +1,17 @@
 package com.jclaw.channels;
 
 import com.jclaw.bus.InboundMessage;
+import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
+import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.JsonMappers;
+import com.jclaw.util.TextUtils;
 import com.jclaw.voice.GroqTranscriber;
+import okhttp3.OkHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.telegram.telegrambots.bots.TelegramLongPollingBot;
-import org.telegram.telegrambots.meta.TelegramBotsApi;
 import org.telegram.telegrambots.meta.api.methods.ActionType;
 import org.telegram.telegrambots.meta.api.methods.GetFile;
 import org.telegram.telegrambots.meta.api.methods.send.SendChatAction;
@@ -17,21 +20,32 @@ import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.methods.send.SendDocument;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
-import org.telegram.telegrambots.meta.api.objects.Message;
-import org.telegram.telegrambots.meta.api.objects.PhotoSize;
+import org.telegram.telegrambots.meta.api.objects.message.Message;
+import org.telegram.telegrambots.meta.api.objects.photo.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardRow;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
-import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
+import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
+import org.telegram.telegrambots.longpolling.BotSession;
+import org.telegram.telegrambots.longpolling.TelegramBotsLongPollingApplication;
+import org.telegram.telegrambots.longpolling.interfaces.LongPollingUpdateConsumer;
+import org.telegram.telegrambots.meta.generics.TelegramClient;
 
 import java.io.File;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.time.Duration;
 
 /**
  * Telegram bot channel integration
@@ -40,63 +54,133 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
     private static final Logger log = LoggerFactory.getLogger(TelegramChannel.class);
 
     private final String botToken;
-    private final String botUsername;
     private final TelegramBotWrapper bot;
+    private final TelegramBotsLongPollingApplication botsApplication;
+    private final OkHttpClient httpClient;
     private final Map<String, Integer> placeholders = new ConcurrentHashMap<>(); // chatId -> messageId
     private volatile GroqTranscriber transcriber;
+    private volatile BotSession botSession;
 
     /**
      * Inner class that handles Telegram library integration
      */
-    private class TelegramBotWrapper extends TelegramLongPollingBot {
-        TelegramBotWrapper(String token) {
-            super(token);
+    private class TelegramBotWrapper implements LongPollingUpdateConsumer {
+        private final TelegramClient client;
+        private final OkHttpClient httpClient;
+
+        TelegramBotWrapper(String token, OkHttpClient httpClient) {
+            this.client = new OkHttpTelegramClient(httpClient, token);
+            this.httpClient = httpClient;
         }
 
         @Override
-        public String getBotUsername() {
-            return botUsername;
+        public void consume(List<Update> updates) {
+            for (Update update : updates) {
+                if (update != null) {
+                    TelegramChannel.this.handleUpdate(update);
+                }
+            }
         }
 
-        @Override
-        public void onUpdateReceived(Update update) {
-            TelegramChannel.this.handleUpdate(update);
+        public OkHttpClient getHttpClient() {
+            return httpClient;
         }
 
-        public String execute(GetFile getFile) throws TelegramApiException {
-            org.telegram.telegrambots.meta.api.objects.File file = super.execute(getFile);
+        public String getFileUrl(GetFile getFile) throws TelegramApiException {
+            org.telegram.telegrambots.meta.api.objects.File file = client.execute(getFile);
+            if (file == null) {
+                throw new TelegramApiException("Telegram getFile request returned null");
+            }
             return "https://api.telegram.org/file/bot" + botToken + "/" + file.getFilePath();
         }
 
-        public void sendMessage(SendMessage message) throws TelegramApiException {
-            super.execute(message);
+        public Message sendMessage(SendMessage message) throws TelegramApiException {
+            return client.execute(message);
+        }
+
+        public void sendChatAction(SendChatAction chatAction) throws TelegramApiException {
+            client.execute(chatAction);
         }
 
         public void sendPhoto(SendPhoto photo) throws TelegramApiException {
-            super.execute(photo);
+            client.execute(photo);
         }
 
         public void sendDocument(SendDocument document) throws TelegramApiException {
-            super.execute(document);
-        }
-
-        public Message sendMessage(String chatId, String text) throws TelegramApiException {
-            SendMessage msg = new SendMessage();
-            msg.setChatId(chatId);
-            msg.setText(text);
-            return super.execute(msg);
+            client.execute(document);
         }
 
         public void editMessage(EditMessageText edit) throws TelegramApiException {
-            super.execute(edit);
+            client.execute(edit);
         }
     }
 
     public TelegramChannel(Config.TelegramConfig config, MessageBus messageBus) {
         super(messageBus, config.allowFrom());
         this.botToken = config.token();
-        this.botUsername = config.token().substring(0, config.token().indexOf(':')); // Extract bot ID
-        this.bot = new TelegramBotWrapper(config.token());
+        this.httpClient = createHttpClient(config.proxy());
+        this.botsApplication = new TelegramBotsLongPollingApplication(
+            JsonMappers::json,
+            () -> this.httpClient
+        );
+        this.bot = new TelegramBotWrapper(config.token(), this.httpClient);
+    }
+
+    private static OkHttpClient createHttpClient(String proxyValue) {
+        OkHttpClient.Builder builder = HttpClientSupport.applyResponseLimits(
+            new OkHttpClient.Builder(),
+            HttpClientSupport.DEFAULT_MAX_RESPONSE_BYTES,
+            Duration.ofSeconds(30),
+            Duration.ofSeconds(60),
+            Duration.ofSeconds(120)
+        );
+        configureProxy(builder, proxyValue);
+        return builder.build();
+    }
+
+    private static void configureProxy(OkHttpClient.Builder builder, String proxyValue) {
+        if (proxyValue == null || proxyValue.isBlank()) {
+            return;
+        }
+
+        URI proxyUri = parseProxyUri(proxyValue);
+        String host = proxyUri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new IllegalArgumentException("Invalid Telegram proxy URL: " + proxyValue);
+        }
+
+        String scheme = proxyUri.getScheme() == null ? "http" : proxyUri.getScheme().toLowerCase(Locale.ROOT);
+        int port = switch (scheme) {
+            case "http" -> 80;
+            case "https" -> 443;
+            case "socks4", "socks", "socks5", "socks5h" -> 1080;
+            default -> 0;
+        };
+        if (proxyUri.getPort() > 0) {
+            port = proxyUri.getPort();
+        }
+
+        if (port <= 0) {
+            throw new IllegalArgumentException("Invalid Telegram proxy URL: " + proxyValue);
+        }
+
+        Proxy.Type proxyType = switch (scheme) {
+            case "http", "https" -> Proxy.Type.HTTP;
+            case "socks4", "socks", "socks5", "socks5h" -> Proxy.Type.SOCKS;
+            default -> throw new IllegalArgumentException("Unsupported Telegram proxy scheme: " + scheme);
+        };
+
+        builder.proxy(new Proxy(proxyType, new InetSocketAddress(host, port)));
+    }
+
+    private static URI parseProxyUri(String proxyValue) {
+        String trimmed = proxyValue.strip();
+        String candidate = trimmed.contains("://") ? trimmed : "http://" + trimmed;
+        try {
+            return new URI(candidate);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid Telegram proxy URL: " + proxyValue, e);
+        }
     }
 
     @Override
@@ -211,20 +295,16 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
 
         // Send typing indicator (matches Go behavior)
         try {
-            SendChatAction chatAction = new SendChatAction();
-            chatAction.setChatId(chatId);
-            chatAction.setAction(ActionType.TYPING);
-            bot.execute(chatAction);
+            SendChatAction chatAction = new SendChatAction(chatId, ActionType.TYPING.toString());
+            bot.sendChatAction(chatAction);
         } catch (TelegramApiException e) {
             log.debug("Failed to send typing indicator", e);
         }
 
         // Send "Thinking..." placeholder message (matches Go behavior)
         try {
-            SendMessage placeholder = new SendMessage();
-            placeholder.setChatId(chatId);
-            placeholder.setText("Thinking... 💭");
-            Message sentPlaceholder = bot.execute(placeholder);
+            SendMessage placeholder = new SendMessage(chatId, "Thinking...");
+            Message sentPlaceholder = bot.sendMessage(placeholder);
             if (sentPlaceholder != null) {
                 placeholders.put(chatId, sentPlaceholder.getMessageId());
                 log.debug("Sent thinking placeholder for chat {}", chatId);
@@ -255,7 +335,12 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             null
         );
 
-        messageBus.publishInbound(inbound);
+        try {
+            messageBus.publishInboundOrThrow(inbound);
+        } catch (MessagePublishException e) {
+            log.warn("Dropping Telegram message due to full queue: chatId={}", chatId);
+            notifyInboundPublishFailure(chatId);
+        }
     }
 
     /**
@@ -263,12 +348,32 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
      */
     private String getFileUrl(String fileId) {
         try {
-            GetFile getFile = new GetFile();
-            getFile.setFileId(fileId);
-            return bot.execute(getFile);
+            GetFile getFile = new GetFile(fileId);
+            return bot.getFileUrl(getFile);
         } catch (TelegramApiException e) {
             log.error("Failed to get file URL", e);
             return null;
+        }
+    }
+
+    private void notifyInboundPublishFailure(String chatId) {
+        try {
+            Integer placeholderId = placeholders.remove(chatId);
+            String failureMessage = "JClaw is currently busy. Please retry your message.";
+
+            if (placeholderId != null) {
+                EditMessageText editMessage = new EditMessageText(chatId);
+                editMessage.setChatId(chatId);
+                editMessage.setMessageId(placeholderId);
+                editMessage.setText(failureMessage);
+                bot.editMessage(editMessage);
+                return;
+            }
+
+            SendMessage message = new SendMessage(chatId, failureMessage);
+            bot.sendMessage(message);
+        } catch (Exception e) {
+            log.debug("Failed to notify Telegram user about queue saturation", e);
         }
     }
 
@@ -278,8 +383,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             return;
         }
 
-        TelegramBotsApi botsApi = new TelegramBotsApi(DefaultBotSession.class);
-        botsApi.registerBot(bot);
+        botSession = botsApplication.registerBot(botToken, bot);
         running = true;
 
         log.info("Telegram bot started");
@@ -287,7 +391,21 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
 
     @Override
     public void stop() {
+        if (!running) {
+            return;
+        }
+
+        try {
+            botsApplication.unregisterBot(botToken);
+        } catch (TelegramApiException e) {
+            if (botSession != null) {
+                botSession.stop();
+            }
+            log.warn("Failed to unregister Telegram bot", e);
+        }
+
         running = false;
+        botSession = null;
         log.info("Telegram bot stopped");
     }
 
@@ -311,7 +429,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             Integer placeholderId = placeholders.remove(chatId);
             if (placeholderId != null) {
                 try {
-                    EditMessageText editMessage = new EditMessageText();
+                    EditMessageText editMessage = new EditMessageText(chatId);
                     editMessage.setChatId(chatId);
                     editMessage.setMessageId(placeholderId);
                     editMessage.setText(msg.content());
@@ -331,18 +449,14 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
                 String mediaPath = (String) msg.metadata().get("media_path");
 
                 if ("photo".equals(mediaType) && mediaPath != null) {
-                    SendPhoto photo = new SendPhoto();
-                    photo.setChatId(msg.chatId());
-                    photo.setPhoto(new InputFile(new File(mediaPath)));
+                    SendPhoto photo = new SendPhoto(msg.chatId(), new InputFile(new File(mediaPath)));
                     if (msg.content() != null && !msg.content().isEmpty()) {
                         photo.setCaption(msg.content());
                     }
                     bot.sendPhoto(photo);
                     return;
                 } else if ("document".equals(mediaType) && mediaPath != null) {
-                    SendDocument document = new SendDocument();
-                    document.setChatId(msg.chatId());
-                    document.setDocument(new InputFile(new File(mediaPath)));
+                    SendDocument document = new SendDocument(msg.chatId(), new InputFile(new File(mediaPath)));
                     if (msg.content() != null && !msg.content().isEmpty()) {
                         document.setCaption(msg.content());
                     }
@@ -352,9 +466,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             }
 
             // Send text message
-            SendMessage sendMessage = new SendMessage();
-            sendMessage.setChatId(msg.chatId());
-            sendMessage.setText(msg.content());
+            SendMessage sendMessage = new SendMessage(msg.chatId(), msg.content());
             sendMessage.setParseMode("Markdown");
 
             // Add inline keyboard if specified
@@ -379,7 +491,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             return null;
         }
 
-        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        List<InlineKeyboardRow> rows = new ArrayList<>();
         for (Object rowObj : keyboardData) {
             if (!(rowObj instanceof List<?> row)) {
                 continue;
@@ -389,16 +501,15 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
                 if (!(buttonObj instanceof Map<?, ?> buttonData)) {
                     continue;
                 }
-                String text = asString(buttonData.get("text"));
+                String text = TextUtils.asString(buttonData.get("text"));
                 if (text == null) {
                     continue;
                 }
 
-                InlineKeyboardButton button = new InlineKeyboardButton();
-                button.setText(text);
+                InlineKeyboardButton button = new InlineKeyboardButton(text);
 
-                String callbackData = asString(buttonData.get("callback_data"));
-                String url = asString(buttonData.get("url"));
+                String callbackData = TextUtils.asString(buttonData.get("callback_data"));
+                String url = TextUtils.asString(buttonData.get("url"));
                 if (callbackData != null) {
                     button.setCallbackData(callbackData);
                 } else if (url != null) {
@@ -408,7 +519,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
                 buttons.add(button);
             }
             if (!buttons.isEmpty()) {
-                rows.add(buttons);
+                rows.add(new InlineKeyboardRow(buttons));
             }
         }
 
@@ -416,13 +527,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             return null;
         }
 
-        InlineKeyboardMarkup markup = new InlineKeyboardMarkup();
-        markup.setKeyboard(rows);
-        return markup;
-    }
-
-    private String asString(Object value) {
-        return value != null ? value.toString() : null;
+        return new InlineKeyboardMarkup(rows);
     }
 
     private String transcribeAudioContent(String localPath, String mediaLabel) {
@@ -446,5 +551,9 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             log.debug("{} transcription failure details", mediaLabel, e);
             return "[" + mediaLabel + " (transcription failed)]";
         }
+    }
+
+    OkHttpClient getHttpClientForTests() {
+        return bot.getHttpClient();
     }
 }

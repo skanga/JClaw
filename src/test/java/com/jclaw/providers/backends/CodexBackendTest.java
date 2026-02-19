@@ -2,6 +2,7 @@ package com.jclaw.providers.backends;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.providers.backends.http.HttpJsonClient;
 import com.jclaw.providers.unified.UnifiedProviderRequest;
 import com.jclaw.providers.unified.UnifiedProviderResponse;
@@ -9,7 +10,10 @@ import com.jclaw.runtime.ExecutionContext;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CodexBackendTest {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMappers.json();
 
     @Test
     void sendsRequestsToResponsesEndpointWithExpectedHeadersAndPayload() throws Exception {
@@ -120,6 +124,44 @@ class CodexBackendTest {
         assertEquals("max_tokens", response.stopReason());
     }
 
+    @Test
+    void prefersDynamicTokenSourceWhenProvided() throws Exception {
+        CapturingHttpJsonClient client = new CapturingHttpJsonClient(
+            """
+            {
+              "status": "completed",
+              "output": [
+                {
+                  "type": "message",
+                  "content": [
+                    {"type": "output_text", "text": "ok"}
+                  ]
+                }
+              ]
+            }
+            """
+        );
+        AtomicInteger calls = new AtomicInteger();
+        CodexBackend backend = new CodexBackend(
+            "https://chatgpt.com/backend-api/codex",
+            "static-token",
+            "static-account",
+            () -> new CodexBackend.AuthToken(
+                "dynamic-token-" + calls.incrementAndGet(),
+                "dynamic-account"
+            ),
+            client
+        );
+
+        backend.generate(sampleRequest(), ExecutionContext.none());
+        assertEquals("Bearer dynamic-token-1", client.headersHistory.get(0).get("Authorization"));
+        assertEquals("dynamic-account", client.headersHistory.get(0).get("Chatgpt-Account-Id"));
+
+        backend.generate(sampleRequest(), ExecutionContext.none());
+        assertEquals("Bearer dynamic-token-2", client.headersHistory.get(1).get("Authorization"));
+        assertEquals(2, calls.get());
+    }
+
     private static UnifiedProviderRequest sampleRequest() {
         return new UnifiedProviderRequest(
             List.of(
@@ -156,6 +198,7 @@ class CodexBackendTest {
         private String url;
         private Map<String, String> headers;
         private Map<String, Object> payload;
+        private final ArrayList<Map<String, String>> headersHistory = new ArrayList<>();
 
         private CapturingHttpJsonClient(String responseJson) throws Exception {
             this.response = MAPPER.readTree(responseJson);
@@ -171,6 +214,7 @@ class CodexBackendTest {
             this.url = url;
             this.headers = headers;
             this.payload = payload;
+            this.headersHistory.add(new LinkedHashMap<>(headers));
             return response;
         }
     }

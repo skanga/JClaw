@@ -1,4 +1,3 @@
-// src/main/java/com/jclaw/tools/ExecTool.java
 package com.jclaw.tools;
 
 import com.jclaw.runtime.ExecutionContext;
@@ -6,29 +5,58 @@ import com.jclaw.runtime.ExecutionContext;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public class ExecTool implements Tool {
     private final Path workspace;
     private final boolean restrictToWorkspace;
+    private static final int MAX_COMMAND_LENGTH = 8192;
+    private static final int MAX_COMMAND_ARGS = 32;
+    private static final int MAX_ARG_LENGTH = 256;
+    private static final int MAX_OUTPUT_CHARS = 12000;
+    private static final long DEFAULT_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(60);
+    private static final Pattern CONTROL_CHAR_PATTERN = Pattern.compile("[&|;<>`$]");
+    private static final Pattern PATH_TRAVERSAL_PATTERN = Pattern.compile("(^|[\\\\/])\\.\\.(?:[\\\\/]|$)");
+    private static final boolean WINDOWS = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
 
-    // Dangerous command patterns to block (matches Go implementation)
-    private static final Pattern[] DANGEROUS_PATTERNS = {
-        Pattern.compile("\\brm\\s+-[rf]{1,2}\\b"),           // rm -r, rm -f, rm -rf
-        Pattern.compile("\\bdel\\s+/[fq]\\b"),               // del /f, del /q (Windows)
-        Pattern.compile("\\brmdir\\s+/s\\b"),                // rmdir /s (Windows)
-        Pattern.compile("\\b(format|mkfs|diskpart)\\b\\s"), // Disk wiping (must have space after)
-        Pattern.compile("\\bdd\\s+if="),                     // dd command
-        Pattern.compile(">\\s*/dev/sd[a-z]\\b"),             // Writes to disk devices
-        Pattern.compile("\\b(shutdown|reboot|poweroff)\\b"), // System control
-        Pattern.compile(":\\(\\)\\s*\\{.*\\};\\s*:")         // Fork bomb
-    };
-    private static final Pattern ABSOLUTE_PATH_PATTERN =
-        Pattern.compile("[A-Za-z]:\\\\[^\\s\"']+|/[^\\s\"']+");
+    private static final Set<String> ALLOWED_UNIX_COMMANDS = Set.of(
+        "echo",
+        "ls",
+        "cat",
+        "pwd",
+        "date",
+        "head",
+        "tail",
+        "wc",
+        "printf",
+        "find",
+        "sleep"
+    );
+    private static final Set<String> ALLOWED_WINDOWS_COMMANDS = Set.of(
+        "cmd",
+        "powershell",
+        "echo",
+        "dir",
+        "type",
+        "findstr",
+        "ping"
+    );
+    private static final Set<String> CMD_ALLOWED_SUBCOMMANDS = Set.of(
+        "echo",
+        "dir",
+        "type",
+        "ping",
+        "findstr"
+    );
 
     public ExecTool(String workspace, boolean restrictToWorkspace) {
         this.workspace = Path.of(workspace).toAbsolutePath().normalize();
@@ -42,7 +70,8 @@ public class ExecTool implements Tool {
 
     @Override
     public String description() {
-        return "Execute a shell command";
+        return "Execute a restricted shell command. Only a small allowlist is supported ("
+                + allowedCommandsSummary() + ").";
     }
 
     @Override
@@ -52,7 +81,7 @@ public class ExecTool implements Tool {
             "properties", Map.of(
                 "command", Map.of(
                     "type", "string",
-                    "description", "Shell command to execute"
+                    "description", "Restricted shell command to execute (must use allowlisted commands)."
                 ),
                 "working_dir", Map.of(
                     "type", "string",
@@ -74,82 +103,82 @@ public class ExecTool implements Tool {
         try {
             requestContext.throwIfCancelled();
 
-            String command = (String) args.get("command");
-            if (command == null || command.isBlank()) {
+            if (args == null || !args.containsKey("command")) {
                 return ToolResult.error("command is required");
             }
+            Object commandValue = args.get("command");
+            if (!(commandValue instanceof String)) {
+                return ToolResult.error("command must be a string");
+            }
 
-            // Safety check: block dangerous commands (case-insensitive, matches Go)
-            String commandLower = command.toLowerCase();
-            for (Pattern pattern : DANGEROUS_PATTERNS) {
-                if (pattern.matcher(commandLower).find()) {
-                    return ToolResult.error("Command blocked by safety guard (dangerous pattern detected)");
-                }
+            String command = ((String) commandValue).trim();
+            if (command.isBlank()) {
+                return ToolResult.error("command is required");
+            }
+            if (command.length() > MAX_COMMAND_LENGTH) {
+                return ToolResult.error("command is too long");
+            }
+            if (CONTROL_CHAR_PATTERN.matcher(command).find()) {
+                return ToolResult.error("Command blocked by safety guard (control characters are not allowed)");
+            }
+
+            List<String> commandTokens = splitCommand(command);
+            if (commandTokens.isEmpty()) {
+                return ToolResult.error("command is required");
+            }
+            String commandError = validateCommand(command, commandTokens);
+            if (commandError != null) {
+                return ToolResult.error(commandError);
             }
 
             // Handle optional working_dir parameter
-            String workingDir = (String) args.get("working_dir");
+            Object workingDirValue = args.get("working_dir");
+            String workingDir = workingDirValue == null ? null : workingDirValue.toString();
             Path workDir = workspace;
             if (workingDir != null && !workingDir.isBlank()) {
-                workDir = workspace.resolve(workingDir).toAbsolutePath().normalize();
+                if (PATH_TRAVERSAL_PATTERN.matcher(workingDir).find()) {
+                    return ToolResult.error("Working directory path contains traversal");
+                }
+                Path requestedWorkDir;
+                try {
+                    requestedWorkDir = Path.of(workingDir);
+                } catch (Exception e) {
+                    return ToolResult.error("Invalid working directory");
+                }
+
+                if (requestedWorkDir.isAbsolute()) {
+                    return ToolResult.error("Absolute working directory is not allowed");
+                }
+
+                workDir = workspace.resolve(requestedWorkDir).toAbsolutePath().normalize();
                 if (restrictToWorkspace && !workDir.startsWith(workspace)) {
                     return ToolResult.error("Working directory is outside workspace");
                 }
             }
 
-            String guardError = guardCommand(command);
-            if (guardError != null) {
-                return ToolResult.error(guardError);
-            }
-
-            ProcessBuilder pb = new ProcessBuilder();
+            ProcessBuilder pb = new ProcessBuilder(commandTokens);
             pb.directory(workDir.toFile());
-
-            // Platform-specific shell invocation (matches Go: PowerShell on Windows)
-            if (System.getProperty("os.name").toLowerCase().contains("win")) {
-                pb.command("powershell", "-NoProfile", "-NonInteractive", "-Command", command);
-            } else {
-                pb.command("sh", "-c", command);
-            }
-
             pb.redirectErrorStream(true);
             Process process = pb.start();
 
-            // Read output on a separate thread so wait/cancellation loop is not blocked on stream reads.
             StringBuilder output = new StringBuilder();
-            Thread outputReader = Thread.ofVirtual().start(() -> {
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        synchronized (output) {
-                            output.append(line).append("\n");
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // Stream closes naturally on process termination/cancellation.
-                }
-            });
+            AtomicLong droppedChars = new AtomicLong();
+            Thread outputReader = Thread.ofVirtual().start(() -> readOutput(process, output, droppedChars));
 
-            // Wait for completion with timeout (60s matches Go), while honoring cancellation.
-            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-            boolean finished = false;
-            while (System.nanoTime() < deadlineNanos) {
-                if (requestContext.isCancelled()) {
-                    process.destroyForcibly();
-                    return ToolResult.error("Command cancelled: " + requestContext.cancellationReason());
-                }
-                finished = process.waitFor(200, TimeUnit.MILLISECONDS);
-                if (finished) {
-                    break;
-                }
+            long timeoutMs = resolveTimeoutMs(requestContext);
+            if (timeoutMs <= 0) {
+                destroyProcessTree(process);
+                return ToolResult.error("Command timed out");
             }
 
+            boolean finished = waitForProcess(process, requestContext, timeoutMs);
             if (!finished) {
-                process.destroyForcibly();
-                return ToolResult.error("Command timed out after 60 seconds");
+                destroyProcessTree(process);
+                return ToolResult.error("Command timed out after " + timeoutMs + "ms");
             }
+
             try {
-                outputReader.join(1000);
+                outputReader.join(500);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -159,18 +188,14 @@ public class ExecTool implements Tool {
             synchronized (output) {
                 result = output.toString();
             }
-
-            // Truncate output to 10000 chars (matches Go)
-            if (result.length() > 10000) {
-                int truncated = result.length() - 10000;
-                result = result.substring(0, 10000) +
-                    String.format("\n... (truncated, %d more chars)", truncated);
+            long dropped = droppedChars.get();
+            if (dropped > 0) {
+                result = result + String.format("\n... (truncated, %d more chars)", dropped);
             }
 
             if (exitCode != 0) {
                 return ToolResult.error("Command failed with exit code " + exitCode + "\n" + result);
             }
-
             return ToolResult.success(result);
         } catch (CancellationException e) {
             return ToolResult.error("Command cancelled: " + e.getMessage());
@@ -179,34 +204,197 @@ public class ExecTool implements Tool {
         }
     }
 
-    private String guardCommand(String command) {
-        if (!restrictToWorkspace) {
-            return null;
+    private long resolveTimeoutMs(ExecutionContext context) {
+        long remaining = context == null ? DEFAULT_TIMEOUT_MS : context.remainingMillis();
+        if (remaining <= 0L) {
+            return 0L;
+        }
+        return Math.min(DEFAULT_TIMEOUT_MS, remaining);
+    }
+
+    private boolean waitForProcess(Process process, ExecutionContext context, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (true) {
+            if (context.isCancelled()) {
+                destroyProcessTree(process);
+                return false;
+            }
+
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                return false;
+            }
+            long waitMs = Math.min(remainingNanos / 1_000_000L, 200L);
+            if (process.waitFor(waitMs, TimeUnit.MILLISECONDS)) {
+                return true;
+            }
+        }
+    }
+
+    private void readOutput(Process process, StringBuilder output, AtomicLong droppedChars) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                synchronized (output) {
+                    if (output.length() >= MAX_OUTPUT_CHARS) {
+                        droppedChars.addAndGet(line.length() + 1);
+                        continue;
+                    }
+
+                    int remaining = MAX_OUTPUT_CHARS - output.length();
+                    if (line.length() + 1 <= remaining) {
+                        output.append(line).append('\n');
+                    } else {
+                        int keep = Math.max(1, remaining - 1);
+                        output.append(line, 0, keep);
+                        output.append('\n');
+                        droppedChars.addAndGet(line.length() - keep);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Stream closes naturally after process completes.
+        }
+    }
+
+    private void destroyProcessTree(Process process) {
+        try {
+            ProcessHandle self = process.toHandle();
+            self.descendants().forEach(handle -> {
+                if (handle.isAlive()) {
+                    handle.destroyForcibly();
+                }
+            });
+            self.destroyForcibly();
+        } catch (Exception e) {
+            process.destroyForcibly();
+        }
+    }
+
+    private String validateCommand(String command, List<String> tokens) {
+        if (tokens.size() > MAX_COMMAND_ARGS) {
+            return "Command blocked by safety guard (too many arguments)";
+        }
+        for (String token : tokens) {
+            if (token.length() > MAX_ARG_LENGTH) {
+                return "Command blocked by safety guard (argument too long)";
+            }
         }
 
-        if (command.contains("..\\") || command.contains("../")) {
-            return "Command blocked by safety guard (path traversal detected)";
+        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
+        String executable = tokens.getFirst().toLowerCase(Locale.ROOT);
+
+        if (windows) {
+            if (!ALLOWED_WINDOWS_COMMANDS.contains(executable)) {
+                return "Command blocked by safety guard (command not allowed): " + executable + ". Supported commands: " + allowedCommandsSummary();
+            }
+            if ("cmd".equals(executable)) {
+                if (tokens.size() < 3 || !"/c".equalsIgnoreCase(tokens.get(1))) {
+                    return "Command blocked by safety guard (cmd requires /c)";
+                }
+                String cmdExecutable = tokens.get(2).toLowerCase(Locale.ROOT);
+                if (!CMD_ALLOWED_SUBCOMMANDS.contains(cmdExecutable)) {
+                return "Command blocked by safety guard (unsupported cmd subcommand): " + cmdExecutable + ". Supported cmd subcommands: "
+                    + String.join(", ", CMD_ALLOWED_SUBCOMMANDS.stream().sorted().toList());
+                }
+            }
+            return validateWorkspaceArguments(tokens);
         }
 
-        Matcher matcher = ABSOLUTE_PATH_PATTERN.matcher(command);
-        while (matcher.find()) {
-            String rawPath = matcher.group();
-            // Windows command switches such as "/c" are not filesystem paths.
-            if (rawPath.matches("/[A-Za-z]")) {
+        if (!ALLOWED_UNIX_COMMANDS.contains(executable)) {
+            return "Command blocked by safety guard (command not allowed): " + executable + ". Supported commands: " + allowedCommandsSummary();
+        }
+        return validateWorkspaceArguments(tokens);
+    }
+
+    private String validateWorkspaceArguments(List<String> tokens) {
+        for (String token : tokens) {
+            if (isShellOption(token)) {
                 continue;
             }
-            Path absolute;
-            try {
-                absolute = Path.of(rawPath).toAbsolutePath().normalize();
-            } catch (Exception ignored) {
-                continue;
+            if (PATH_TRAVERSAL_PATTERN.matcher(token).find()) {
+                return "Command blocked by safety guard (path traversal detected)";
             }
-
-            if (!absolute.startsWith(workspace)) {
-                return "Command blocked by safety guard (path outside workspace)";
+            if (!token.contains("://") && isAbsolutePath(token)) {
+                try {
+                    Path absolute = Path.of(token).toAbsolutePath().normalize();
+                    if (!absolute.startsWith(workspace)) {
+                        return "Command blocked by safety guard (path outside workspace)";
+                    }
+                } catch (Exception ignored) {
+                    // Ignore non-path tokens that cannot be parsed as paths.
+                }
             }
         }
-
         return null;
+    }
+
+    private boolean isShellOption(String token) {
+        return token.startsWith("-") || (WINDOWS && token.startsWith("/")) || token.contains("=");
+    }
+
+    private boolean isAbsolutePath(String token) {
+        try {
+            Path p = Path.of(token);
+            return p.isAbsolute();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private List<String> splitCommand(String command) {
+        List<String> tokens = new ArrayList<>();
+        if (command == null || command.isBlank()) {
+            return tokens;
+        }
+
+        StringBuilder current = new StringBuilder();
+        boolean inSingleQuote = false;
+        boolean inDoubleQuote = false;
+        boolean escaping = false;
+
+        for (int i = 0; i < command.length(); i++) {
+            char ch = command.charAt(i);
+            if (escaping) {
+                current.append(ch);
+                escaping = false;
+                continue;
+            }
+
+            if (!WINDOWS && !inSingleQuote && ch == '\\') {
+                escaping = true;
+                continue;
+            }
+            if (!inDoubleQuote && ch == '\'') {
+                inSingleQuote = !inSingleQuote;
+                continue;
+            }
+            if (!inSingleQuote && ch == '"') {
+                inDoubleQuote = !inDoubleQuote;
+                continue;
+            }
+
+            if (!inSingleQuote && !inDoubleQuote && Character.isWhitespace(ch)) {
+                if (!current.isEmpty()) {
+                    tokens.add(current.toString());
+                    current.setLength(0);
+                }
+                continue;
+            }
+
+            current.append(ch);
+        }
+
+        if (!current.isEmpty()) {
+            tokens.add(current.toString());
+        }
+
+        return tokens;
+    }
+
+    private static String allowedCommandsSummary() {
+        return System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")
+                ? "cmd, powershell, echo, dir, type, findstr, ping"
+                : "echo, ls, cat, pwd, date, head, tail, wc, printf, find, sleep";
     }
 }

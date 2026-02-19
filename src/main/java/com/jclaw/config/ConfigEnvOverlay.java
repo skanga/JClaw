@@ -12,7 +12,6 @@ import java.util.Map;
 
 final class ConfigEnvOverlay {
     private static final String PRIMARY_PREFIX = "JCLAW_";
-    private static final String COMPAT_PREFIX = "PICOCLAW_";
 
     private ConfigEnvOverlay() {}
 
@@ -33,6 +32,7 @@ final class ConfigEnvOverlay {
         // channels
         setBoolean(root, mapper, environment, "CHANNELS_TELEGRAM_ENABLED", "channels.telegram.enabled");
         setString(root, mapper, environment, "CHANNELS_TELEGRAM_TOKEN", "channels.telegram.token");
+        setString(root, mapper, environment, "CHANNELS_TELEGRAM_MEDIUM_PROXY", "channels.telegram.proxy");
         setString(root, mapper, environment, "CHANNELS_TELEGRAM_PROXY", "channels.telegram.proxy");
         setStringList(root, mapper, environment, "CHANNELS_TELEGRAM_ALLOW_FROM", "channels.telegram.allow_from");
 
@@ -50,17 +50,54 @@ final class ConfigEnvOverlay {
         setStringList(root, mapper, environment, "CHANNELS_WHATSAPP_ALLOW_FROM", "channels.whatsapp.allow_from");
 
         // providers
-        for (String provider : List.of("ANTHROPIC", "OPENAI", "OPENROUTER", "GROQ", "ZHIPU", "GEMINI", "VLLM", "GITHUB_COPILOT")) {
+        for (String provider : List.of("ANTHROPIC", "OPENAI", "OPENROUTER", "GROQ", "ZHIPU", "GEMINI", "VLLM", "NVIDIA", "GITHUB_COPILOT")) {
             String providerPath = "providers." + provider.toLowerCase(Locale.ROOT);
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_API_KEY", providerPath + ".api_key");
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_API_BASE", providerPath + ".api_base");
+            setString(root, mapper, environment, "PROVIDERS_" + provider + "_PROXY", providerPath + ".proxy");
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_AUTH_METHOD", providerPath + ".auth_method");
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_CONNECT_MODE", providerPath + ".connect_mode");
+            setBoolean(
+                root,
+                mapper,
+                environment,
+                "PROVIDERS_" + provider + "_ALLOW_DANGEROUS_PERMISSIONS",
+                providerPath + ".allow_dangerous_permissions"
+            );
         }
 
         // gateway
         setString(root, mapper, environment, "GATEWAY_HOST", "gateway.host");
         setInteger(root, mapper, environment, "GATEWAY_PORT", "gateway.port");
+        setString(root, mapper, environment, "GATEWAY_AUTH_TOKEN", "gateway.auth.token");
+        setString(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_REQUIRED_TOKEN_HEADER",
+            "gateway.auth.required_token_header"
+        );
+        setBoolean(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_RATE_LIMIT_ENABLED",
+            "gateway.rate_limit.enabled"
+        );
+        setInteger(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_RATE_LIMIT_MAX_REQUESTS",
+            "gateway.rate_limit.max_requests"
+        );
+        setInteger(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_RATE_LIMIT_WINDOW_SECONDS",
+            "gateway.rate_limit.window_seconds"
+        );
 
         // tools.web
         setBoolean(root, mapper, environment, "TOOLS_WEB_BRAVE_ENABLED", "tools.web.brave.enabled");
@@ -221,11 +258,7 @@ final class ConfigEnvOverlay {
     }
 
     private static EnvValue find(Map<String, String> environment, String suffix) {
-        EnvValue preferred = lookupIgnoreCase(environment, PRIMARY_PREFIX + suffix);
-        if (preferred != null) {
-            return preferred;
-        }
-        return lookupIgnoreCase(environment, COMPAT_PREFIX + suffix);
+        return lookupIgnoreCase(environment, PRIMARY_PREFIX + suffix);
     }
 
     private static EnvValue lookupIgnoreCase(Map<String, String> environment, String envName) {
@@ -262,3 +295,5 @@ final class ConfigEnvOverlay {
 
     private record EnvValue(String name, String value) {}
 }
+
+

@@ -3,6 +3,8 @@ package com.jclaw.tools;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import static com.jclaw.util.TextUtils.asString;
+import static com.jclaw.util.TextUtils.hasText;
 
 /**
  * Edit a file by replacing one unique text segment.
@@ -96,9 +98,11 @@ public class EditFileTool implements Tool {
     }
 
     private Path resolvePath(String pathArg) {
-        Path raw = Path.of(pathArg);
-        Path resolved = raw.isAbsolute() ? raw : workspace.resolve(raw);
-        return resolved.toAbsolutePath().normalize();
+        Path path = Path.of(pathArg);
+        if (path.isAbsolute()) {
+            throw new IllegalArgumentException("absolute paths are not allowed");
+        }
+        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 
     private int countOccurrences(String content, String needle) {
@@ -112,13 +116,5 @@ public class EditFileTool implements Tool {
             index += needle.length();
         }
         return count;
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private static String asString(Object value) {
-        return value == null ? null : value.toString();
     }
 }

@@ -1,8 +1,9 @@
 package com.jclaw.session;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonParseException;
+import com.jclaw.util.JsonMappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,26 +16,27 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Manages conversation session persistence with atomic saves and thread safety.
  *
  * Thread Safety:
- * - All public methods are synchronized for consistency
+ * - Uses ReentrantReadWriteLock for concurrent reads and exclusive writes
  * - Returns defensive copies to prevent external modification
  * - Uses ConcurrentHashMap for session storage
  *
  * Atomicity:
  * - Saves use temp file + atomic rename pattern
  * - Prevents corruption on crashes
- * - Matches Go's picoclaw/pkg/state/state.go semantics
  */
 public class SessionManager {
     private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-        .registerModule(new JavaTimeModule());
+    private static final ObjectMapper MAPPER = JsonMappers.jsonWithJavaTime();
 
     private final Path sessionsDir;
+    private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private final Map<String, SessionState> sessions = new ConcurrentHashMap<>();
 
     public SessionManager(String workspace) {
@@ -53,10 +55,15 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @param message the message to add
      */
-    public synchronized void addMessage(String sessionKey, Message message) {
-        SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
-        session.messages().add(message);
-        session.touch();
+    public void addMessage(String sessionKey, Message message) {
+        lock.writeLock().lock();
+        try {
+            SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
+            session.messages().add(message);
+            session.touch();
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     /**
@@ -66,50 +73,70 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @return defensive copy of messages (modifications won't affect stored session)
      */
-    public synchronized List<Message> getMessages(String sessionKey) {
-        SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
-        return new ArrayList<>(session.messages());  // Defensive copy
+    public List<Message> getMessages(String sessionKey) {
+        lock.readLock().lock();
+        try {
+            SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
+            return new ArrayList<>(session.messages());  // Defensive copy
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     /**
      * Get summary text for a session.
      */
-    public synchronized String getSummary(String sessionKey) {
-        SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
-        return session.summary();
+    public String getSummary(String sessionKey) {
+        lock.readLock().lock();
+        try {
+            SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
+            return session.summary();
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     /**
      * Set summary text for a session.
      */
-    public synchronized void setSummary(String sessionKey, String summary) {
-        SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
-        session.summary(summary == null ? "" : summary);
-        session.touch();
+    public void setSummary(String sessionKey, String summary) {
+        lock.writeLock().lock();
+        try {
+            SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
+            session.summary(summary == null ? "" : summary);
+            session.touch();
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     /**
      * Truncate session history to keep only the newest N messages.
      */
-    public synchronized void truncateHistory(String sessionKey, int keepLast) {
-        SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
-        List<Message> messages = session.messages();
+    public void truncateHistory(String sessionKey, int keepLast) {
+        lock.writeLock().lock();
+        try {
+            SessionState session = sessions.computeIfAbsent(sessionKey, this::loadSessionFromDisk);
+            List<Message> messages = session.messages();
 
-        if (keepLast <= 0) {
+            if (keepLast <= 0) {
+                messages.clear();
+                session.touch();
+                return;
+            }
+
+            if (messages.size() <= keepLast) {
+                return;
+            }
+
+            int startIndex = messages.size() - keepLast;
+            List<Message> tail = new ArrayList<>(messages.subList(startIndex, messages.size()));
             messages.clear();
+            messages.addAll(tail);
             session.touch();
-            return;
+        } finally {
+            lock.writeLock().unlock();
         }
-
-        if (messages.size() <= keepLast) {
-            return;
-        }
-
-        int startIndex = messages.size() - keepLast;
-        List<Message> tail = new ArrayList<>(messages.subList(startIndex, messages.size()));
-        messages.clear();
-        messages.addAll(tail);
-        session.touch();
     }
 
     /**
@@ -124,45 +151,51 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @throws IOException if save fails (caller can retry or handle)
      */
-    public synchronized void saveSession(String sessionKey) throws IOException {
-        SessionState session = sessions.get(sessionKey);
-        if (session == null || (session.messages().isEmpty() && session.summary().isBlank())) {
-            log.debug("No messages to save for session {}", sessionKey);
-            return;
-        }
-
-        Files.createDirectories(sessionsDir);
-        Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
-        Path tempFile = Path.of(sessionFile.toString() + ".tmp");
-
+    public void saveSession(String sessionKey) throws IOException {
+        lock.writeLock().lock();
         try {
-            // 1. Write to temp file
-            SessionSnapshot snapshot = SessionSnapshot.from(sessionKey, session);
-            MAPPER.writerWithDefaultPrettyPrinter().writeValue(tempFile.toFile(), snapshot);
+            SessionState session = sessions.get(sessionKey);
+            if (session == null || (session.messages().isEmpty() && session.summary().isBlank())) {
+                log.debug("No messages to save for session {}", sessionKey);
+                return;
+            }
 
-            // 2. Atomic rename (POSIX guarantees atomicity)
+            Files.createDirectories(sessionsDir);
+            Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
+            Path tempFile = Path.of(sessionFile.toString() + ".tmp");
+
             try {
-                Files.move(tempFile, sessionFile,
-                          StandardCopyOption.REPLACE_EXISTING,
-                          StandardCopyOption.ATOMIC_MOVE);
+                // 1. Write to temp file
+                SessionSnapshot snapshot = SessionSnapshot.from(sessionKey, session);
+                MAPPER.writerWithDefaultPrettyPrinter().writeValue(tempFile.toFile(), snapshot);
+
+                // 2. Atomic rename (POSIX guarantees atomicity)
+                try {
+                    Files.move(tempFile, sessionFile,
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException e) {
+                    // Fallback to non-atomic move if ATOMIC_MOVE not supported
+                    log.debug("ATOMIC_MOVE not supported, falling back to regular move");
+                    Files.move(tempFile, sessionFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+
+                log.debug("Saved session {} atomically ({} messages)", sessionKey, session.messages().size());
             } catch (IOException e) {
-                // Fallback to non-atomic move if ATOMIC_MOVE not supported
-                log.debug("ATOMIC_MOVE not supported, falling back to regular move");
-                Files.move(tempFile, sessionFile, StandardCopyOption.REPLACE_EXISTING);
+                // 3. Cleanup temp file on failure
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException cleanupErr) {
+                    log.warn("Failed to cleanup temp file {}", tempFile, cleanupErr);
+                }
+
+                log.error("Failed to save session {} atomically", sessionKey, e);
+                throw e; // Propagate to caller
             }
 
-            log.debug("Saved session {} atomically ({} messages)", sessionKey, session.messages().size());
-
-        } catch (IOException e) {
-            // 3. Cleanup temp file on failure
-            try {
-                Files.deleteIfExists(tempFile);
-            } catch (IOException cleanupErr) {
-                log.warn("Failed to cleanup temp file {}", tempFile, cleanupErr);
-            }
-
-            log.error("Failed to save session {} atomically", sessionKey, e);
-            throw e;  // Propagate to caller
+            log.debug("Saved session {} successfully", sessionKey);
+        } finally {
+            lock.writeLock().unlock();
         }
     }
 
@@ -204,9 +237,30 @@ public class SessionManager {
             log.debug("Loaded session {} from disk ({} messages)", sessionKey, messages.size());
             return new SessionState(messages, summary, created, updated);
         } catch (IOException e) {
-            log.error("Failed to load session {}, starting fresh", sessionKey, e);
+            if (isParseFailure(e)) {
+                String message = e.getMessage() == null ? "unknown error" : e.getMessage();
+                log.warn("Failed to load session {}, starting fresh: {}", sessionKey, message);
+            } else {
+                log.error("Failed to load session {}, starting fresh", sessionKey, e);
+            }
             return new SessionState(new ArrayList<>(), "", Instant.now(), Instant.now());
         }
+    }
+
+    private boolean isParseFailure(IOException e) {
+        if (e == null || e.getMessage() == null) {
+            return false;
+        }
+        if (e instanceof JsonParseException) {
+            return true;
+        }
+        String message = e.getMessage().toLowerCase();
+        return message.contains("unexpected character")
+            || message.contains("json parse")
+            || message.contains("unrecognized token")
+            || message.contains("expected")
+            || message.contains("cannot construct instance")
+            || message.contains("cannot deserialize");
     }
 
     /**
@@ -216,20 +270,25 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @throws IOException if file deletion fails
      */
-    public synchronized void clearSession(String sessionKey) throws IOException {
-        sessions.remove(sessionKey);
-        Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
-
+    public void clearSession(String sessionKey) throws IOException {
+        lock.writeLock().lock();
         try {
-            boolean deleted = Files.deleteIfExists(sessionFile);
-            if (deleted) {
-                log.info("Cleared session {}", sessionKey);
-            } else {
-                log.debug("Session file not found for {}, nothing to clear", sessionKey);
+            sessions.remove(sessionKey);
+            Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
+
+            try {
+                boolean deleted = Files.deleteIfExists(sessionFile);
+                if (deleted) {
+                    log.info("Cleared session {}", sessionKey);
+                } else {
+                    log.debug("Session file not found for {}, nothing to clear", sessionKey);
+                }
+            } catch (IOException e) {
+                log.error("Failed to delete session file {}", sessionKey, e);
+                throw e;  // Propagate to caller
             }
-        } catch (IOException e) {
-            log.error("Failed to delete session file {}", sessionKey, e);
-            throw e;  // Propagate to caller
+        } finally {
+            lock.writeLock().unlock();
         }
     }
 
@@ -239,20 +298,25 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @return message count, or 0 if session doesn't exist
      */
-    public synchronized int getMessageCount(String sessionKey) {
-        SessionState session = sessions.get(sessionKey);
-        if (session != null) {
-            return session.messages().size();
-        }
+    public int getMessageCount(String sessionKey) {
+        lock.readLock().lock();
+        try {
+            SessionState session = sessions.get(sessionKey);
+            if (session != null) {
+                return session.messages().size();
+            }
 
-        // Not in memory, check disk
-        Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
-        if (!Files.exists(sessionFile)) {
-            return 0;
-        }
+            // Not in memory, check disk
+            Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
+            if (!Files.exists(sessionFile)) {
+                return 0;
+            }
 
-        SessionState loaded = loadSessionFromDisk(sessionKey);
-        return loaded.messages().size();
+            SessionState loaded = loadSessionFromDisk(sessionKey);
+            return loaded.messages().size();
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     /**
@@ -275,26 +339,31 @@ public class SessionManager {
      *
      * @throws IOException if any save fails
      */
-    public synchronized void saveAll() throws IOException {
-        log.info("Saving all {} in-memory sessions", sessions.size());
-        IOException firstError = null;
+    public void saveAll() throws IOException {
+        lock.writeLock().lock();
+        try {
+            log.info("Saving all {} in-memory sessions", sessions.size());
+            IOException firstError = null;
 
-        for (String sessionKey : sessions.keySet()) {
-            try {
-                saveSession(sessionKey);
-            } catch (IOException e) {
-                log.error("Failed to save session {} during saveAll", sessionKey, e);
-                if (firstError == null) {
-                    firstError = e;
+            for (String sessionKey : sessions.keySet()) {
+                try {
+                    saveSession(sessionKey);
+                } catch (IOException e) {
+                    log.error("Failed to save session {} during saveAll", sessionKey, e);
+                    if (firstError == null) {
+                        firstError = e;
+                    }
                 }
             }
-        }
 
-        if (firstError != null) {
-            throw new IOException("Failed to save one or more sessions", firstError);
-        }
+            if (firstError != null) {
+                throw new IOException("Failed to save one or more sessions", firstError);
+            }
 
-        log.info("Successfully saved all sessions");
+            log.info("Successfully saved all sessions");
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     private record SessionSnapshot(

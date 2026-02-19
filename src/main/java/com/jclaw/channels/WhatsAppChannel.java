@@ -3,15 +3,19 @@ package com.jclaw.channels;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.core.JacksonException;
 import com.jclaw.bus.InboundMessage;
+import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
+import com.jclaw.util.HttpClientSupport;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
+import com.jclaw.util.JsonMappers;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -23,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -36,16 +42,21 @@ public class WhatsAppChannel extends AbstractChannel {
     private final OkHttpClient client;
     private final ObjectMapper objectMapper;
     private final ScheduledExecutorService scheduler;
-    private WebSocket webSocket;
-    private int reconnectAttempts = 0;
+    volatile WebSocket webSocket;
+    private final AtomicInteger reconnectAttempts = new AtomicInteger(0);
 
     public WhatsAppChannel(Config.WhatsAppConfig config, MessageBus messageBus) {
         super(messageBus, config.allowFrom());
         this.bridgeUrl = config.bridgeUrl();
-        this.client = new OkHttpClient.Builder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)  // No timeout for WebSocket
-            .build();
-        this.objectMapper = new ObjectMapper();
+        this.client = HttpClientSupport.applyResponseLimits(
+            new OkHttpClient.Builder()
+                .readTimeout(0, TimeUnit.MILLISECONDS),
+            HttpClientSupport.DEFAULT_MAX_RESPONSE_BYTES,
+            Duration.ofSeconds(30),
+            null,
+            null
+        ).build();
+        this.objectMapper = JsonMappers.json();
         this.scheduler = Executors.newSingleThreadScheduledExecutor();
     }
 
@@ -75,9 +86,12 @@ public class WhatsAppChannel extends AbstractChannel {
 
         running = false;
         scheduler.shutdownNow();
+        reconnectAttempts.set(0);
 
-        if (webSocket != null) {
-            webSocket.close(1000, "Shutting down");
+        WebSocket activeSocket = webSocket;
+        webSocket = null;
+        if (activeSocket != null) {
+            activeSocket.close(1000, "Shutting down");
         }
 
         log.info("WhatsApp channel stopped");
@@ -99,7 +113,7 @@ public class WhatsAppChannel extends AbstractChannel {
             @Override
             public void onOpen(@NotNull WebSocket webSocket, @NotNull Response response) {
                 log.info("WhatsApp WebSocket connected");
-                reconnectAttempts = 0;
+                reconnectAttempts.set(0);
             }
 
             @Override
@@ -110,6 +124,7 @@ public class WhatsAppChannel extends AbstractChannel {
             @Override
             public void onFailure(@NotNull WebSocket webSocket, @NotNull Throwable t, @Nullable Response response) {
                 log.error("WhatsApp WebSocket error", t);
+                clearWebSocket(webSocket);
                 if (running) {
                     scheduleReconnect();
                 }
@@ -118,6 +133,7 @@ public class WhatsAppChannel extends AbstractChannel {
             @Override
             public void onClosed(@NotNull WebSocket webSocket, int code, @NotNull String reason) {
                 log.info("WhatsApp WebSocket closed: {} - {}", code, reason);
+                clearWebSocket(webSocket);
                 if (running) {
                     scheduleReconnect();
                 }
@@ -125,14 +141,23 @@ public class WhatsAppChannel extends AbstractChannel {
         });
     }
 
+    void clearWebSocket(WebSocket candidate) {
+        if (candidate == null) {
+            return;
+        }
+        if (webSocket == candidate) {
+            webSocket = null;
+        }
+    }
+
     /**
      * Schedule reconnection with exponential backoff
      */
     private void scheduleReconnect() {
-        reconnectAttempts++;
-        int delaySeconds = Math.min((int) Math.pow(2, reconnectAttempts - 1), MAX_RECONNECT_DELAY_SECONDS);
+        int attempt = reconnectAttempts.incrementAndGet();
+        int delaySeconds = Math.min((int) Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY_SECONDS);
 
-        log.info("Scheduling WhatsApp reconnect in {} seconds (attempt {})", delaySeconds, reconnectAttempts);
+        log.info("Scheduling WhatsApp reconnect in {} seconds (attempt {})", delaySeconds, attempt);
 
         scheduler.schedule(this::connectWebSocket, delaySeconds, TimeUnit.SECONDS);
     }
@@ -140,7 +165,7 @@ public class WhatsAppChannel extends AbstractChannel {
     /**
      * Handle incoming WhatsApp message
      */
-    private void handleInboundMessage(String json) {
+    void handleInboundMessage(String json) {
         try {
             JsonNode msg = objectMapper.readTree(json);
 
@@ -183,17 +208,43 @@ public class WhatsAppChannel extends AbstractChannel {
                 null
             );
 
-            messageBus.publishInbound(inbound);
+            try {
+                messageBus.publishInboundOrThrow(inbound);
+        } catch (MessagePublishException e) {
+            log.warn("Dropping WhatsApp message due to full queue: chatId={}", chatId);
+            notifyInboundPublishRejected(chatId);
+            return;
+        }
 
+        } catch (JacksonException e) {
+            log.warn("Ignoring malformed WhatsApp message payload");
         } catch (Exception e) {
             log.error("Error handling WhatsApp message", e);
+        }
+    }
+
+    private void notifyInboundPublishRejected(String chatId) {
+        WebSocket socket = webSocket;
+        if (socket == null || chatId == null) {
+            return;
+        }
+
+        try {
+            ObjectNode payload = objectMapper.createObjectNode();
+            payload.put("type", "message");
+            payload.put("to", chatId);
+            payload.put("content", "JClaw is currently busy. Please retry your message.");
+            String json = objectMapper.writeValueAsString(payload);
+            socket.send(json);
+        } catch (Exception e) {
+            log.error("Failed to notify WhatsApp user about queue saturation", e);
         }
     }
 
     /**
      * Parse media URLs from message
      */
-    private List<String> parseMediaUrls(JsonNode msg) {
+    List<String> parseMediaUrls(JsonNode msg) {
         List<String> urls = new ArrayList<>();
         JsonNode mediaNode = msg.path("media");
 
@@ -224,13 +275,25 @@ public class WhatsAppChannel extends AbstractChannel {
         }
 
         try {
+            WebSocket socket = webSocket;
+            if (socket == null) {
+                log.warn("WhatsApp WebSocket is not available");
+                return;
+            }
+            if (socket != webSocket) {
+                log.warn("WhatsApp WebSocket changed during dispatch; skipping send");
+                return;
+            }
+
             ObjectNode payload = objectMapper.createObjectNode();
             payload.put("type", "message");
             payload.put("to", msg.chatId());
             payload.put("content", msg.content());
 
             String json = objectMapper.writeValueAsString(payload);
-            webSocket.send(json);
+            if (!socket.send(json)) {
+                log.warn("WhatsApp socket send returned false; message may not have been sent");
+            }
 
         } catch (Exception e) {
             log.error("Failed to send WhatsApp message", e);

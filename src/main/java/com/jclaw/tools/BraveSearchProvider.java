@@ -1,6 +1,9 @@
 package com.jclaw.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jclaw.util.HttpResponseReader;
+import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.JsonMappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -14,16 +17,22 @@ import java.util.concurrent.TimeUnit;
 
 public class BraveSearchProvider implements SearchProvider {
     private static final String API_URL = "https://api.search.brave.com/res/v1/web/search";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMappers.json();
     private final String apiKey;
     private final OkHttpClient client;
 
     public BraveSearchProvider(String apiKey) {
         this.apiKey = apiKey;
-        this.client = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build();
+        this.client = HttpClientSupport.applyResponseLimits(
+            new OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS),
+            HttpResponseReader.DEFAULT_MAX_BYTES,
+            null,
+            null,
+            null
+        ).build();
     }
 
     @Override
@@ -39,10 +48,11 @@ public class BraveSearchProvider implements SearchProvider {
 
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new Exception("Brave API returned " + response.code());
+                String body = HttpResponseReader.readBodyAsString(response.body());
+                throw new Exception("Brave API returned " + response.code() + " " + body);
             }
 
-            String body = response.body().string();
+            String body = HttpResponseReader.readBodyAsString(response.body());
             JsonNode root = MAPPER.readTree(body);
             JsonNode results = root.path("web").path("results");
 

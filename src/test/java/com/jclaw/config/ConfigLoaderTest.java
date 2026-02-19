@@ -127,6 +127,7 @@ class ConfigLoaderTest {
             "JCLAW_AGENTS_DEFAULTS_MODEL", "gpt-4o-mini",
             "JCLAW_AGENTS_DEFAULTS_MAX_TOOL_ITERATIONS", "42",
             "JCLAW_CHANNELS_TELEGRAM_ALLOW_FROM", "123456,7890",
+            "JCLAW_CHANNELS_TELEGRAM_PROXY", "http://127.0.0.1:7890",
             "JCLAW_PROVIDERS_OPENAI_API_KEY", "openai-env-key",
             "JCLAW_GATEWAY_PORT", "9090",
             "JCLAW_HEARTBEAT_ENABLED", "false",
@@ -142,6 +143,7 @@ class ConfigLoaderTest {
         assertNotNull(config.channels().telegram());
         assertEquals(2, config.channels().telegram().allowFrom().size());
         assertEquals("123456", config.channels().telegram().allowFrom().getFirst());
+        assertEquals("http://127.0.0.1:7890", config.channels().telegram().proxy());
 
         assertNotNull(config.providers().openai());
         assertEquals("openai-env-key", config.providers().openai().apiKey());
@@ -151,7 +153,7 @@ class ConfigLoaderTest {
     }
 
     @Test
-    void testLoadSupportsPicoclawCompatibleEnvPrefix(@TempDir Path tempDir) throws Exception {
+    void testLoadUsesJclawPrefixWithoutFallbackToCompatPrefix(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("config.json");
         Files.writeString(configFile, """
             {
@@ -168,26 +170,23 @@ class ConfigLoaderTest {
             """);
 
         Map<String, String> environment = Map.of(
-            "PICOCLAW_AGENTS_DEFAULTS_PROVIDER", "openai",
-            "PICOCLAW_PROVIDERS_OPENAI_API_KEY", "compat-openai-key"
+            "JCLAW_AGENTS_DEFAULTS_PROVIDER", "openai"
         );
 
         Config config = ConfigLoader.load(configFile, environment);
         assertEquals("openai", config.agents().defaults().provider());
-        assertNotNull(config.providers().openai());
-        assertEquals("compat-openai-key", config.providers().openai().apiKey());
     }
 
     @Test
-    void testLoadPrefersJclawPrefixWhenBothPrefixesArePresent(@TempDir Path tempDir) throws Exception {
+    void testLoadAppliesTelegramMediumProxyEnvironmentVariable(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("config.json");
         Files.writeString(configFile, """
             {
               "agents": {
                 "defaults": {
                   "workspace": "/tmp/workspace",
-                  "provider": "anthropic",
-                  "model": "claude-3-5-sonnet-20241022",
+                  "provider": "openai",
+                  "model": "gpt-4o-mini",
                   "max_tokens": 8192,
                   "max_tool_iterations": 20
                 }
@@ -196,12 +195,13 @@ class ConfigLoaderTest {
             """);
 
         Map<String, String> environment = Map.of(
-            "JCLAW_AGENTS_DEFAULTS_PROVIDER", "openai",
-            "PICOCLAW_AGENTS_DEFAULTS_PROVIDER", "anthropic"
+            "JCLAW_CHANNELS_TELEGRAM_MEDIUM_PROXY", "http://127.0.0.1:7070",
+            "JCLAW_CHANNELS_TELEGRAM_PROXY", "http://127.0.0.1:9090"
         );
 
         Config config = ConfigLoader.load(configFile, environment);
-        assertEquals("openai", config.agents().defaults().provider());
+        assertNotNull(config.channels().telegram());
+        assertEquals("http://127.0.0.1:9090", config.channels().telegram().proxy());
     }
 
     @Test
@@ -254,6 +254,84 @@ class ConfigLoaderTest {
         assertNotNull(config.providers().githubCopilot());
         assertEquals("localhost:4321", config.providers().githubCopilot().apiBase());
         assertEquals("grpc", config.providers().githubCopilot().connectMode());
+    }
+
+    @Test
+    void testLoadParsesProviderProxyAndNvidiaConfigFields(@TempDir Path tempDir) throws Exception {
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile, """
+            {
+              "agents": {
+                "defaults": {
+                  "workspace": "/tmp/workspace",
+                  "provider": "openai",
+                  "model": "gpt-4o-mini",
+                  "max_tokens": 8192,
+                  "max_tool_iterations": 20
+                }
+              },
+              "providers": {
+                "openai": {
+                  "api_key": "openai-key",
+                  "api_base": "https://api.openai.com/v1",
+                  "proxy": "http://127.0.0.1:8080",
+                  "auth_method": "token"
+                },
+                "nvidia": {
+                  "api_key": "nvidia-key",
+                  "api_base": "https://integrate.api.nvidia.com/v1",
+                  "proxy": "http://127.0.0.1:8888"
+                },
+                "github_copilot": {
+                  "api_base": "localhost:4321",
+                  "connect_mode": "grpc"
+                }
+              }
+            }
+            """);
+
+        Config config = ConfigLoader.load(configFile, Map.of());
+        assertNotNull(config.providers().openai());
+        assertEquals("http://127.0.0.1:8080", config.providers().openai().proxy());
+        assertNotNull(config.providers().nvidia());
+        assertEquals("nvidia-key", config.providers().nvidia().apiKey());
+        assertEquals("https://integrate.api.nvidia.com/v1", config.providers().nvidia().apiBase());
+        assertEquals("http://127.0.0.1:8888", config.providers().nvidia().proxy());
+        assertNotNull(config.providers().githubCopilot());
+        assertEquals("grpc", config.providers().githubCopilot().connectMode());
+    }
+
+    @Test
+    void testLoadAppliesNvidiaAndProxyEnvironmentOverrides(@TempDir Path tempDir) throws Exception {
+        Path configFile = tempDir.resolve("config.json");
+        Files.writeString(configFile, """
+            {
+              "agents": {
+                "defaults": {
+                  "workspace": "/tmp/workspace",
+                  "provider": "nvidia",
+                  "model": "meta/llama",
+                  "max_tokens": 8192,
+                  "max_tool_iterations": 20
+                }
+              }
+            }
+            """);
+
+        Map<String, String> environment = Map.of(
+            "JCLAW_PROVIDERS_OPENAI_PROXY", "http://127.0.0.1:8080",
+            "JCLAW_PROVIDERS_NVIDIA_API_KEY", "nvidia-env-key",
+            "JCLAW_PROVIDERS_NVIDIA_API_BASE", "https://integrate.api.nvidia.com/v1",
+            "JCLAW_PROVIDERS_NVIDIA_PROXY", "http://127.0.0.1:8888"
+        );
+
+        Config config = ConfigLoader.load(configFile, environment);
+        assertNotNull(config.providers().openai());
+        assertEquals("http://127.0.0.1:8080", config.providers().openai().proxy());
+        assertNotNull(config.providers().nvidia());
+        assertEquals("nvidia-env-key", config.providers().nvidia().apiKey());
+        assertEquals("https://integrate.api.nvidia.com/v1", config.providers().nvidia().apiBase());
+        assertEquals("http://127.0.0.1:8888", config.providers().nvidia().proxy());
     }
 
 }

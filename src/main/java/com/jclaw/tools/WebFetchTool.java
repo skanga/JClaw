@@ -1,8 +1,11 @@
 package com.jclaw.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jclaw.util.HttpResponseReader;
+import com.jclaw.util.JsonMappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.util.HttpClientSupport;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -10,10 +13,15 @@ import okhttp3.Response;
 
 import java.net.URI;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
@@ -24,19 +32,38 @@ public class WebFetchTool implements Tool {
     private static final Pattern STYLE_PATTERN = Pattern.compile("<style[\\s\\S]*?</style>", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAG_PATTERN = Pattern.compile("<[^>]+>");
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final ExecutorService NETWORK_EXECUTOR = Executors.newCachedThreadPool();
+    private static final ObjectMapper MAPPER = JsonMappers.json();
+    private static final Set<WebFetchTool> ACTIVE_INSTANCES = ConcurrentHashMap.newKeySet();
+    private static final Thread NETWORK_EXECUTOR_SHUTDOWN_HOOK = new Thread(
+        WebFetchTool::shutdownAllExecutors,
+        "jclaw-webfetch-executor-shutdown"
+    );
+    private static final long EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5L;
+
+    static {
+        Runtime.getRuntime().addShutdownHook(NETWORK_EXECUTOR_SHUTDOWN_HOOK);
+    }
 
     private final int maxChars;
     private final OkHttpClient client;
+    private final ExecutorService networkExecutor;
+    private final AtomicBoolean shutdown = new AtomicBoolean();
 
     public WebFetchTool(int maxChars) {
         this.maxChars = maxChars > 0 ? maxChars : 50000;
-        this.client = new OkHttpClient.Builder()
+        this.networkExecutor = createNetworkExecutor();
+        ACTIVE_INSTANCES.add(this);
+        this.client = HttpClientSupport.applyResponseLimits(
+            new OkHttpClient.Builder()
             .connectTimeout(60, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build();
+            .callTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true),
+            HttpResponseReader.DEFAULT_MAX_BYTES,
+            null,
+            null,
+            null
+        ).build();
     }
 
     @Override
@@ -76,43 +103,43 @@ public class WebFetchTool implements Tool {
     @Override
     public ToolResult execute(Map<String, Object> args, ExecutionContext context) {
         ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
-        requestContext.throwIfCancelled();
-
-        Object urlObj = args.get("url");
-        if (urlObj == null) {
-            return ToolResult.error("url is required");
-        }
-
-        String urlStr = urlObj.toString();
-
-        // Validate URL
-        URI uri;
         try {
-            uri = URI.create(urlStr);
-            String scheme = uri.getScheme();
-            if (scheme == null || (!scheme.equals("http") && !scheme.equals("https"))) {
-                return ToolResult.error("only http/https URLs are allowed");
-            }
-            if (uri.getHost() == null || uri.getHost().isEmpty()) {
-                return ToolResult.error("missing domain in URL");
-            }
-        } catch (Exception e) {
-            return ToolResult.error("invalid URL: " + e.getMessage());
-        }
+            requestContext.throwIfCancelled();
 
-        int maxCharsLimit = this.maxChars;
-        Object maxCharsObj = args.get("maxChars");
-        if (maxCharsObj != null) {
+            Object urlObj = args.get("url");
+            if (urlObj == null) {
+                return ToolResult.error("url is required");
+            }
+
+            String urlStr = urlObj.toString();
+
+            // Validate URL
+            URI uri;
             try {
-                int mc = ((Number) maxCharsObj).intValue();
-                if (mc > 100) {
-                    maxCharsLimit = mc;
+                uri = URI.create(urlStr);
+                String scheme = uri.getScheme();
+                if (scheme == null || (!scheme.equals("http") && !scheme.equals("https"))) {
+                    return ToolResult.error("only http/https URLs are allowed");
                 }
-            } catch (Exception ignored) {
+                if (uri.getHost() == null || uri.getHost().isEmpty()) {
+                    return ToolResult.error("missing domain in URL");
+                }
+            } catch (Exception e) {
+                return ToolResult.error("invalid URL: " + e.getMessage());
             }
-        }
 
-        try {
+            int maxCharsLimit = this.maxChars;
+            Object maxCharsObj = args.get("maxChars");
+            if (maxCharsObj != null) {
+                try {
+                    int mc = ((Number) maxCharsObj).intValue();
+                    if (mc > 100) {
+                        maxCharsLimit = mc;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
             Request request = new Request.Builder()
                 .url(urlStr)
                 .header("User-Agent", USER_AGENT)
@@ -121,10 +148,11 @@ public class WebFetchTool implements Tool {
             Call call = client.newCall(request);
             try (Response response = executeCall(call, requestContext)) {
                 if (!response.isSuccessful()) {
-                    return ToolResult.error("request failed: HTTP " + response.code());
+                    String body = HttpResponseReader.readBodyAsString(response.body());
+                    return ToolResult.error("request failed: HTTP " + response.code() + " " + body);
                 }
 
-                String body = response.body().string();
+                String body = HttpResponseReader.readBodyAsString(response.body());
                 String contentType = response.header("Content-Type", "");
 
                 String text;
@@ -168,7 +196,7 @@ public class WebFetchTool implements Tool {
     }
 
     private Response executeCall(Call call, ExecutionContext context) throws Exception {
-        var responseFuture = NETWORK_EXECUTOR.submit(call::execute);
+        var responseFuture = networkExecutor.submit(call::execute);
 
         while (true) {
             context.throwIfCancelled();
@@ -203,23 +231,73 @@ public class WebFetchTool implements Tool {
         String result = SCRIPT_PATTERN.matcher(html).replaceAll("");
         result = STYLE_PATTERN.matcher(result).replaceAll("");
 
+        // Preserve structural line breaks before removing tags
+        result = result.replaceAll("(?i)<\\s*br\\s*/?\\s*>", "\n");
+        result = result.replaceAll(
+            "(?i)</?(?:p|div|li|h[1-6]|ul|ol|table|tr|td|th|section|article|header|footer|main)>",
+            "\n"
+        );
+
         // Remove HTML tags
         result = TAG_PATTERN.matcher(result).replaceAll("");
 
-        // Normalize whitespace
-        result = WHITESPACE_PATTERN.matcher(result).replaceAll(" ");
-        result = result.trim();
-
         // Clean up lines
-        String[] lines = result.split("\n");
+        String[] lines = result.split("\\R");
         StringBuilder cleaned = new StringBuilder();
         for (String line : lines) {
             line = line.trim();
+            line = WHITESPACE_PATTERN.matcher(line).replaceAll(" ");
             if (!line.isEmpty()) {
                 cleaned.append(line).append("\n");
             }
         }
 
         return cleaned.toString().trim();
+    }
+
+    @Override
+    public void shutdown() {
+        shutdownInternal();
+    }
+
+    static Thread shutdownHookForTesting() {
+        return NETWORK_EXECUTOR_SHUTDOWN_HOOK;
+    }
+
+    static Set<WebFetchTool> activeInstancesForTesting() {
+        return Set.copyOf(ACTIVE_INSTANCES);
+    }
+
+    private void shutdownInternal() {
+        if (!shutdown.compareAndSet(false, true)) {
+            return;
+        }
+        ACTIVE_INSTANCES.remove(this);
+        networkExecutor.shutdown();
+        try {
+            if (!networkExecutor.awaitTermination(EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                networkExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            networkExecutor.shutdownNow();
+        }
+    }
+
+    private static void shutdownAllExecutors() {
+        for (WebFetchTool tool : Set.copyOf(ACTIVE_INSTANCES)) {
+            tool.shutdownInternal();
+        }
+        ACTIVE_INSTANCES.clear();
+    }
+
+    private static ExecutorService createNetworkExecutor() {
+        AtomicInteger threadCounter = new AtomicInteger(1);
+        ThreadFactory threadFactory = runnable -> {
+            Thread thread = new Thread(runnable, "jclaw-webfetch-" + threadCounter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        return Executors.newCachedThreadPool(threadFactory);
     }
 }

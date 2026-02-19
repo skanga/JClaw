@@ -3,6 +3,8 @@ package com.jclaw.tools;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import com.jclaw.util.HttpResponseReader;
+import com.jclaw.util.HttpClientSupport;
 
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -22,10 +24,16 @@ public class DuckDuckGoSearchProvider implements SearchProvider {
     private final OkHttpClient client;
 
     public DuckDuckGoSearchProvider() {
-        this.client = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build();
+        this.client = HttpClientSupport.applyResponseLimits(
+            new OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS),
+            HttpResponseReader.DEFAULT_MAX_BYTES,
+            null,
+            null,
+            null
+        ).build();
     }
 
     @Override
@@ -40,10 +48,11 @@ public class DuckDuckGoSearchProvider implements SearchProvider {
 
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new Exception("DuckDuckGo returned " + response.code());
+                String body = HttpResponseReader.readBodyAsString(response.body());
+                throw new Exception("DuckDuckGo returned " + response.code() + " " + body);
             }
 
-            String html = response.body().string();
+            String html = HttpResponseReader.readBodyAsString(response.body());
             return extractResults(html, count, query);
         }
     }

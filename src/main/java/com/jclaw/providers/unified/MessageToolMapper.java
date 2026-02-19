@@ -1,10 +1,11 @@
 package com.jclaw.providers.unified;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
+import com.jclaw.util.JsonMappers;
+import com.jclaw.util.TextUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,8 +13,6 @@ import java.util.List;
 import java.util.Map;
 
 public final class MessageToolMapper {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private MessageToolMapper() {}
 
     public static List<UnifiedProviderRequest.RequestMessage> toRequestMessages(List<Message> messages) {
@@ -106,12 +105,12 @@ public final class MessageToolMapper {
             return null;
         }
 
-        String id = asString(mapValue.get("id"));
-        String name = asString(mapValue.get("name"));
+        String id = TextUtils.asString(mapValue.get("id"));
+        String name = TextUtils.asString(mapValue.get("name"));
         Object arguments = mapValue.get("arguments");
         if (arguments == null && mapValue.get("function") instanceof Map<?, ?> functionMap) {
             if (name == null || name.isBlank()) {
-                name = asString(functionMap.get("name"));
+                name = TextUtils.asString(functionMap.get("name"));
             }
             arguments = functionMap.get("arguments");
         }
@@ -126,7 +125,7 @@ public final class MessageToolMapper {
         if (arguments instanceof Map<?, ?> rawMap) {
             Map<String, Object> output = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
-                String key = asString(entry.getKey());
+                String key = TextUtils.asString(entry.getKey());
                 if (key != null && !key.isBlank()) {
                     output.put(key, entry.getValue());
                 }
@@ -135,7 +134,7 @@ public final class MessageToolMapper {
         }
         if (arguments instanceof String rawJson) {
             try {
-                return MAPPER.readValue(rawJson, new TypeReference<Map<String, Object>>() {});
+                return JsonMappers.json().readValue(rawJson, new TypeReference<Map<String, Object>>() {});
             } catch (Exception ignored) {
                 return Map.of("_raw", rawJson);
             }
@@ -143,7 +142,4 @@ public final class MessageToolMapper {
         return Map.of("value", arguments);
     }
 
-    private static String asString(Object value) {
-        return value == null ? null : value.toString();
-    }
 }

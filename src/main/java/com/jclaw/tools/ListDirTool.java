@@ -43,7 +43,7 @@ public class ListDirTool implements Tool {
     public ToolResult execute(Map<String, Object> args) {
         try {
             String pathStr = (String) args.get("path");
-            Path targetPath = workspace.resolve(pathStr).toAbsolutePath().normalize();
+            Path targetPath = resolvePath(pathStr);
 
             if (restrictToWorkspace && !targetPath.startsWith(workspace)) {
                 return ToolResult.error("Path is outside working directory");
@@ -57,17 +57,28 @@ public class ListDirTool implements Tool {
                 return ToolResult.error("Path is not a directory");
             }
 
-            String listing = Files.list(targetPath)
-                .map(p -> {
-                    String name = p.getFileName().toString();
-                    return Files.isDirectory(p) ? name + "/" : name;
-                })
-                .sorted()
-                .collect(Collectors.joining("\n"));
+            String listing;
+            try (var entries = Files.list(targetPath)) {
+                listing = entries
+                    .map(p -> {
+                        String name = p.getFileName().toString();
+                        return Files.isDirectory(p) ? "DIR:  " + name : "FILE: " + name;
+                    })
+                    .sorted()
+                    .collect(Collectors.joining("\n"));
+            }
 
             return ToolResult.success(listing);
         } catch (Exception e) {
             return ToolResult.error("Failed to list directory: " + e.getMessage());
         }
+    }
+
+    private Path resolvePath(String pathStr) {
+        Path path = Path.of(pathStr);
+        if (path.isAbsolute()) {
+            throw new IllegalArgumentException("absolute paths are not allowed");
+        }
+        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 }

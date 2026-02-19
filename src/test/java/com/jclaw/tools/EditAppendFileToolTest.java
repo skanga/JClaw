@@ -58,13 +58,30 @@ class EditAppendFileToolTest {
 
         EditFileTool tool = new EditFileTool(workspace.toString(), true);
         ToolResult result = tool.execute(Map.of(
-            "path", outside.toString(),
+            "path", "../outside.txt",
             "old_text", "secret",
             "new_text", "public"
         ));
 
         assertTrue(result.isError());
         assertTrue(result.forLLM().contains("outside working directory"));
+    }
+
+    @Test
+    void testEditFileRejectsAbsolutePath(@TempDir Path tempDir) {
+        Path workspace = tempDir.resolve("workspace");
+        assertDoesNotThrow(() -> Files.createDirectories(workspace));
+
+        EditFileTool tool = new EditFileTool(workspace.toString(), true);
+        Path absolute = workspace.resolve("forbidden.txt").toAbsolutePath();
+        ToolResult result = tool.execute(Map.of(
+            "path", absolute.toString(),
+            "old_text", "secret",
+            "new_text", "public"
+        ));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().contains("absolute paths are not allowed"));
     }
 
     @Test
@@ -83,5 +100,21 @@ class EditAppendFileToolTest {
         assertFalse(result.isError());
         assertTrue(result.silent());
         assertEquals("line1\nline2", Files.readString(file));
+    }
+
+    @Test
+    void testAppendFileRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
+        Path workspace = tempDir.resolve("workspace");
+        Files.createDirectories(workspace);
+        Path absolute = workspace.resolve("forbidden.txt").toAbsolutePath();
+
+        AppendFileTool tool = new AppendFileTool(workspace.toString(), true);
+        ToolResult result = tool.execute(Map.of(
+            "path", absolute.toString(),
+            "content", "data"
+        ));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().contains("absolute paths are not allowed"));
     }
 }

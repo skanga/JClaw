@@ -121,4 +121,77 @@ class AuthStoreTest {
             Files.delete(dir);
         }
     }
+
+    @Test
+    void testWriteFailureIsNotSwallowed() throws Exception {
+        Path dir = Files.createTempDirectory("jclaw-auth-store-test");
+        Path storePath = dir.resolve("read-only-path");
+        Files.createDirectory(storePath);
+
+        String previous = System.getProperty("jclaw.auth.store");
+        try {
+            System.setProperty("jclaw.auth.store", storePath.toString());
+
+            IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> AuthStore.saveCredential("openai", "test-token", "token")
+            );
+
+            assertTrue(exception.getMessage().contains("Failed to persist auth store at " + storePath));
+        } finally {
+            if (previous == null) {
+                System.clearProperty("jclaw.auth.store");
+            } else {
+                System.setProperty("jclaw.auth.store", previous);
+            }
+
+            if (Files.exists(storePath)) {
+                Files.delete(storePath);
+            }
+            Files.delete(dir);
+        }
+    }
+
+    @Test
+    void testCredentialRefreshWindowHelpers() {
+        AuthStore.AuthCredential noExpiry = new AuthStore.AuthCredential(
+            "token",
+            "oauth",
+            null,
+            "refresh",
+            null
+        );
+        assertFalse(noExpiry.isExpired());
+        assertFalse(noExpiry.needsRefresh());
+
+        AuthStore.AuthCredential expired = new AuthStore.AuthCredential(
+            "token",
+            "oauth",
+            null,
+            "refresh",
+            Instant.now().minusSeconds(10)
+        );
+        assertTrue(expired.isExpired());
+        assertTrue(expired.needsRefresh());
+
+        AuthStore.AuthCredential refreshSoon = new AuthStore.AuthCredential(
+            "token",
+            "oauth",
+            null,
+            "refresh",
+            Instant.now().plusSeconds(120)
+        );
+        assertFalse(refreshSoon.isExpired());
+        assertTrue(refreshSoon.needsRefresh());
+
+        AuthStore.AuthCredential farFuture = new AuthStore.AuthCredential(
+            "token",
+            "oauth",
+            null,
+            "refresh",
+            Instant.now().plusSeconds(3600)
+        );
+        assertFalse(farFuture.isExpired());
+        assertFalse(farFuture.needsRefresh());
+    }
 }

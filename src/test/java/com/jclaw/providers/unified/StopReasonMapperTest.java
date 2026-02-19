@@ -3,6 +3,7 @@ package com.jclaw.providers.unified;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -38,7 +39,7 @@ class StopReasonMapperTest {
     void toolCallsTakePriorityOverBackendStopReason() {
         assertEquals(
             "tool_calls",
-            StopReasonMapper.normalize("stop", List.of(new UnifiedToolCall("call_1", "read_file", java.util.Map.of())))
+            StopReasonMapper.normalize("stop", List.of(new UnifiedToolCall("call_1", "read_file", Map.of())))
         );
     }
 }

@@ -87,6 +87,24 @@ class CronToolTest {
     }
 
     @Test
+    void testAddDefaultsDeliverFalse(@TempDir Path tempDir) {
+        Path storePath = tempDir.resolve("cron").resolve("jobs.json");
+        CronService cronService = new CronService(storePath.toString(), job -> "ok");
+        CronTool tool = new CronTool(cronService);
+        tool.setContext("telegram", "12345");
+
+        ToolResult result = tool.execute(Map.of(
+            "action", "add",
+            "message", "Reminder message",
+            "at_seconds", 60
+        ));
+
+        assertFalse(result.isError());
+        CronJob job = cronService.listJobs().getFirst();
+        assertFalse(job.payload().deliver());
+    }
+
+    @Test
     void testThreadLocalContextIsolationAcrossConcurrentCalls(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");

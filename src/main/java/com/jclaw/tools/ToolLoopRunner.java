@@ -3,6 +3,7 @@ package com.jclaw.tools;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
+import com.jclaw.util.ProviderErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,10 +58,10 @@ final class ToolLoopRunner {
                 requestContext
             );
             if (response == null) {
-                throw new ProviderCallFailedException("provider returned an empty response");
+                throw new ProviderErrors.ProviderCallFailedException("provider returned an empty response");
             }
-            if (isErrorStopReason(response.stopReason())) {
-                throw new ProviderCallFailedException(normalizeProviderError(response.content()));
+            if (ProviderErrors.isErrorStopReason(response.stopReason())) {
+                throw new ProviderErrors.ProviderCallFailedException(ProviderErrors.normalizeProviderError(response.content()));
             }
 
             if (response.toolCalls() == null || response.toolCalls().isEmpty()) {
@@ -119,26 +120,4 @@ final class ToolLoopRunner {
         return new Result(finalContent == null ? "" : finalContent, iteration);
     }
 
-    private static boolean isErrorStopReason(String stopReason) {
-        return stopReason != null && "error".equalsIgnoreCase(stopReason.strip());
-    }
-
-    private static String normalizeProviderError(String content) {
-        if (content == null || content.isBlank()) {
-            return "provider returned an unspecified error";
-        }
-
-        String normalized = content.strip();
-        if (normalized.regionMatches(true, 0, "error:", 0, 6)) {
-            normalized = normalized.substring(6).strip();
-        }
-
-        return normalized.isEmpty() ? "provider returned an unspecified error" : normalized;
-    }
-
-    private static final class ProviderCallFailedException extends RuntimeException {
-        private ProviderCallFailedException(String message) {
-            super(message == null || message.isBlank() ? "provider call failed" : message);
-        }
-    }
 }

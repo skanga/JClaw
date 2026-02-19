@@ -2,10 +2,11 @@ package com.jclaw.providers;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
+import com.jclaw.util.TextUtils;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
@@ -26,6 +27,7 @@ import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,8 +48,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Shared LangChain4j conversion logic for provider implementations.
  */
 final class LangChainProviderSupport {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final ExecutorService PROVIDER_CALL_EXECUTOR = Executors.newCachedThreadPool();
+    private static final Thread PROVIDER_CALL_EXECUTOR_SHUTDOWN_HOOK = new Thread(
+        LangChainProviderSupport::shutdownExecutor,
+        "jclaw-langchain-provider-executor-shutdown"
+    );
+    private static final long EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5L;
+
+    static {
+        Runtime.getRuntime().addShutdownHook(PROVIDER_CALL_EXECUTOR_SHUTDOWN_HOOK);
+    }
 
     private LangChainProviderSupport() {
     }
@@ -111,7 +121,18 @@ final class LangChainProviderSupport {
         String content = aiMessage != null && aiMessage.text() != null ? aiMessage.text() : "";
         List<LLMProvider.ToolCall> toolCalls = toProviderToolCalls(aiMessage);
         String stopReason = toStopReason(response != null ? response.finishReason() : null, toolCalls);
-        return new LLMProvider.LLMResponse(content, toolCalls, stopReason);
+        LLMProvider.UsageInfo usage = toUsageInfo(response != null ? response.tokenUsage() : null);
+        return new LLMProvider.LLMResponse(content, toolCalls, stopReason, usage);
+    }
+
+    private static LLMProvider.UsageInfo toUsageInfo(TokenUsage tokenUsage) {
+        if (tokenUsage == null) {
+            return null;
+        }
+        int prompt = tokenUsage.inputTokenCount() != null ? tokenUsage.inputTokenCount() : 0;
+        int completion = tokenUsage.outputTokenCount() != null ? tokenUsage.outputTokenCount() : 0;
+        int total = tokenUsage.totalTokenCount() != null ? tokenUsage.totalTokenCount() : prompt + completion;
+        return new LLMProvider.UsageInfo(prompt, completion, total);
     }
 
     private static String toStopReason(FinishReason finishReason, List<LLMProvider.ToolCall> toolCalls) {
@@ -168,7 +189,7 @@ final class LangChainProviderSupport {
                     List<ToolExecutionRequest> requests = new ArrayList<>();
                     for (LLMProvider.ToolCall toolCall : toolCalls) {
                         String id = ensureCallId(toolCall.id(), syntheticIds);
-                        String name = hasText(toolCall.name()) ? toolCall.name() : "tool";
+                        String name = TextUtils.hasText(toolCall.name()) ? toolCall.name() : "tool";
                         requests.add(ToolExecutionRequest.builder()
                             .id(id)
                             .name(name)
@@ -181,7 +202,7 @@ final class LangChainProviderSupport {
                 }
                 case "system" -> chatMessages.add(SystemMessage.from(contentOrEmpty(message.content())));
                 case "tool" -> {
-                    String id = hasText(message.toolCallId())
+                    String id = TextUtils.hasText(message.toolCallId())
                         ? message.toolCallId()
                         : "tool-" + syntheticIds.getAndIncrement();
                     String toolName = toolNamesById.getOrDefault(id, "tool");
@@ -225,8 +246,8 @@ final class LangChainProviderSupport {
             return null;
         }
 
-        String id = asString(mapValue.get("id"));
-        String name = asString(mapValue.get("name"));
+        String id = TextUtils.asString(mapValue.get("id"));
+        String name = TextUtils.asString(mapValue.get("name"));
         Map<String, Object> arguments = toArgumentsMap(mapValue.get("arguments"));
         return new LLMProvider.ToolCall(id, name, arguments);
     }
@@ -256,16 +277,16 @@ final class LangChainProviderSupport {
             return builder.build();
         }
 
-        String description = asString(schema.get("description"));
-        if (hasText(description)) {
+        String description = TextUtils.asString(schema.get("description"));
+        if (TextUtils.hasText(description)) {
             builder.description(description);
         }
 
         Object properties = schema.get("properties");
         if (properties instanceof Map<?, ?> propertyMap) {
             for (Map.Entry<?, ?> entry : propertyMap.entrySet()) {
-                String name = asString(entry.getKey());
-                if (!hasText(name)) {
+                String name = TextUtils.asString(entry.getKey());
+                if (!TextUtils.hasText(name)) {
                     continue;
                 }
                 builder.addProperty(name, toJsonSchemaElement(entry.getValue()));
@@ -290,7 +311,7 @@ final class LangChainProviderSupport {
         }
 
         Map<String, Object> schema = toStringKeyMap(rawMap);
-        String description = asString(schema.get("description"));
+        String description = TextUtils.asString(schema.get("description"));
         List<String> enumValues = toStringList(schema.get("enum"));
         String type = normalizedType(schema, enumValues);
 
@@ -299,28 +320,28 @@ final class LangChainProviderSupport {
             case "array" -> {
                 JsonArraySchema.Builder builder = JsonArraySchema.builder()
                     .items(toJsonSchemaElement(schema.get("items")));
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
             }
             case "integer" -> {
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
             }
             case "number" -> {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
             }
             case "boolean" -> {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
@@ -328,21 +349,14 @@ final class LangChainProviderSupport {
             case "enum" -> {
                 JsonEnumSchema.Builder builder = JsonEnumSchema.builder()
                     .enumValues(enumValues);
-                if (hasText(description)) {
-                    builder.description(description);
-                }
-                yield builder.build();
-            }
-            case "string" -> {
-                JsonStringSchema.Builder builder = JsonStringSchema.builder();
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
             }
             default -> {
                 JsonStringSchema.Builder builder = JsonStringSchema.builder();
-                if (hasText(description)) {
+                if (TextUtils.hasText(description)) {
                     builder.description(description);
                 }
                 yield builder.build();
@@ -351,8 +365,8 @@ final class LangChainProviderSupport {
     }
 
     private static String normalizedType(Map<String, Object> schema, List<String> enumValues) {
-        String type = asString(schema.get("type"));
-        if (hasText(type)) {
+        String type = TextUtils.asString(schema.get("type"));
+        if (TextUtils.hasText(type)) {
             return type;
         }
         if (!enumValues.isEmpty()) {
@@ -368,14 +382,14 @@ final class LangChainProviderSupport {
     }
 
     private static Map<String, Object> parseArgumentsJson(String argumentsJson) {
-        if (!hasText(argumentsJson)) {
+        if (!TextUtils.hasText(argumentsJson)) {
             return Map.of();
         }
 
         try {
-            JsonNode root = MAPPER.readTree(argumentsJson);
+            JsonNode root = JsonMappers.json().readTree(argumentsJson);
             if (root != null && root.isObject()) {
-                return MAPPER.convertValue(root, new TypeReference<Map<String, Object>>() {
+                return JsonMappers.json().convertValue(root, new TypeReference<Map<String, Object>>() {
                 });
             }
         } catch (Exception ignored) {
@@ -409,14 +423,14 @@ final class LangChainProviderSupport {
             return "{}";
         }
         try {
-            return MAPPER.writeValueAsString(arguments);
+            return JsonMappers.json().writeValueAsString(arguments);
         } catch (Exception ignored) {
             return "{}";
         }
     }
 
     private static String ensureCallId(String id, AtomicInteger counter) {
-        if (hasText(id)) {
+        if (TextUtils.hasText(id)) {
             return id;
         }
         return "call_" + counter.getAndIncrement();
@@ -426,14 +440,6 @@ final class LangChainProviderSupport {
         return content == null ? "" : content;
     }
 
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private static String asString(Object value) {
-        return value != null ? value.toString() : null;
-    }
-
     private static List<String> toStringList(Object value) {
         if (value == null) {
             return List.of();
@@ -441,15 +447,15 @@ final class LangChainProviderSupport {
 
         if (value instanceof String[] stringArray) {
             return Arrays.stream(stringArray)
-                .filter(LangChainProviderSupport::hasText)
+                .filter(TextUtils::hasText)
                 .toList();
         }
 
         if (value instanceof Object[] array) {
             List<String> values = new ArrayList<>();
             for (Object item : array) {
-                String asString = asString(item);
-                if (hasText(asString)) {
+                String asString = TextUtils.asString(item);
+                if (TextUtils.hasText(asString)) {
                     values.add(asString);
                 }
             }
@@ -459,27 +465,39 @@ final class LangChainProviderSupport {
         if (value instanceof Iterable<?> iterable) {
             List<String> values = new ArrayList<>();
             for (Object item : iterable) {
-                String asString = asString(item);
-                if (hasText(asString)) {
+                String asString = TextUtils.asString(item);
+                if (TextUtils.hasText(asString)) {
                     values.add(asString);
                 }
             }
             return values;
         }
 
-        String singleValue = asString(value);
-        return hasText(singleValue) ? List.of(singleValue) : List.of();
+        String singleValue = TextUtils.asString(value);
+        return TextUtils.hasText(singleValue) ? List.of(singleValue) : List.of();
     }
 
     private static Map<String, Object> toStringKeyMap(Map<?, ?> input) {
         Map<String, Object> output = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : input.entrySet()) {
-            String key = asString(entry.getKey());
-            if (!hasText(key)) {
+            String key = TextUtils.asString(entry.getKey());
+            if (!TextUtils.hasText(key)) {
                 continue;
             }
             output.put(key, entry.getValue());
         }
         return output;
+    }
+
+    static void shutdownExecutor() {
+        PROVIDER_CALL_EXECUTOR.shutdown();
+        try {
+            if (!PROVIDER_CALL_EXECUTOR.awaitTermination(EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                PROVIDER_CALL_EXECUTOR.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            PROVIDER_CALL_EXECUTOR.shutdownNow();
+        }
     }
 }

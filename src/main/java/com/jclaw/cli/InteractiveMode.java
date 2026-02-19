@@ -14,10 +14,10 @@ public class InteractiveMode {
                 .terminal(terminal)
                 .build();
 
-            System.out.println("🦞 Interactive mode (Ctrl+C to exit)\n");
+            System.out.println("Interactive mode (Ctrl+C to exit)\n");
 
             while (true) {
-                String input = reader.readLine("🦞 You: ");
+                String input = reader.readLine("You: ");
                 if (input == null || "exit".equalsIgnoreCase(input) || "quit".equalsIgnoreCase(input)) {
                     System.out.println("Goodbye!");
                     break;
@@ -28,7 +28,7 @@ public class InteractiveMode {
                 }
 
                 String response = agent.processDirect(input, sessionKey);
-                System.out.println("\n🦞 " + response + "\n");
+                System.out.println("\n> " + response + "\n");
             }
         } catch (Exception e) {
             System.err.println("Error in interactive mode: " + e.getMessage());

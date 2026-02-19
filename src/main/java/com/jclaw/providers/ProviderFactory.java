@@ -2,6 +2,7 @@
 package com.jclaw.providers;
 
 import com.jclaw.auth.AuthStore;
+import com.jclaw.auth.OpenAIOAuthService;
 import com.jclaw.config.Config;
 import com.jclaw.providers.backends.ClaudeCodeBackend;
 import com.jclaw.providers.backends.CodexBackend;
@@ -12,6 +13,7 @@ import com.jclaw.providers.unified.UnifiedBackendProvider;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import static com.jclaw.util.TextUtils.hasText;
 
 public class ProviderFactory {
     private static final String ANTHROPIC_DEFAULT_MODEL = "claude-3-5-sonnet-20241022";
@@ -21,8 +23,22 @@ public class ProviderFactory {
     private static final String ZHIPU_DEFAULT_MODEL = "glm-4.7";
     private static final String GEMINI_DEFAULT_MODEL = "gemini-2.0-flash";
     private static final String VLLM_DEFAULT_MODEL = "llama-3.1-70b";
+    private static final String NVIDIA_DEFAULT_MODEL = "llama-3.1-70b";
     private static final String CLAUDE_CODE_DEFAULT_MODEL = "claude-code";
     private static final String GITHUB_COPILOT_DEFAULT_MODEL = "gpt-4.1";
+    private static final String[] OPENAI_MODEL_PREFIXES = {
+        "gpt-",
+        "gpt4", // keep compatibility for older shorthands
+        "o1-",
+        "o3-",
+        "o4-",
+        "text-",
+        "whisper-",
+        "tts-",
+        "chatgpt-",
+        "dall-e",
+        "embedding-"
+    };
 
     private static final String ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com/v1";
     private static final String OPENAI_DEFAULT_BASE = "https://api.openai.com/v1";
@@ -30,9 +46,17 @@ public class ProviderFactory {
     private static final String GROQ_DEFAULT_BASE = "https://api.groq.com/openai/v1";
     private static final String ZHIPU_DEFAULT_BASE = "https://open.bigmodel.cn/api/paas/v4";
     private static final String GEMINI_DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta";
+    private static final String NVIDIA_DEFAULT_BASE = "https://integrate.api.nvidia.com/v1";
     private static final String CODEX_DEFAULT_BASE = "https://chatgpt.com/backend-api/codex";
     private static final String GITHUB_COPILOT_DEFAULT_BASE = "localhost:4321";
     private static final String GITHUB_COPILOT_DEFAULT_CONNECT_MODE = "grpc";
+    private static final Object OPENAI_TOKEN_SOURCE_LOCK = new Object();
+
+    public static void shutdownExecutors() {
+        UnifiedBackendProvider.shutdownExecutor();
+        LangChainProviderSupport.shutdownExecutor();
+        HttpJsonClient.shutdownExecutor();
+    }
 
     public static LLMProvider create(Config config) {
         String provider = normalize(config.agents().defaults().provider());
@@ -42,8 +66,9 @@ public class ProviderFactory {
 
         if (isClaudeCodeAlias(provider)) {
             String selectedModel = hasText(model) ? model : CLAUDE_CODE_DEFAULT_MODEL;
+            boolean allowDangerousPermissions = providersAllowsDangerousPermissions(config.providers());
             return new UnifiedBackendProvider(
-                new ClaudeCodeBackend(config.workspacePath()),
+                new ClaudeCodeBackend(config.workspacePath(), allowDangerousPermissions),
                 selectedModel,
                 backendOptions(maxTokens, temperature)
             );
@@ -66,15 +91,31 @@ public class ProviderFactory {
 
         ResolvedProvider resolved = resolve(config, provider, model);
 
+        if ("anthropic".equals(resolved.provider()) && shouldUseAuthMethod(config.providers() == null ? null : config.providers().anthropic())) {
+            Config.ProviderInfo anthropicInfo = config.providers() == null ? null : config.providers().anthropic();
+            AuthStore.AuthCredential credential = AuthStore.loadCredential("anthropic");
+            if (credential == null || !hasText(credential.accessToken())) {
+                throw new IllegalArgumentException(
+                    "Provider 'anthropic' is configured for auth_method='"
+                        + providerAuthMethod(anthropicInfo)
+                        + "' but no stored token was found. Run `jclaw auth login --provider anthropic`."
+                );
+            }
+
+            AnthropicProvider.TokenSource tokenSource = createAnthropicTokenSource();
+            return new AnthropicProvider(
+                tokenSource,
+                resolved.model(),
+                maxTokens,
+                temperature,
+                resolved.proxy()
+            );
+        }
+
         if ("openai".equals(resolved.provider()) && shouldUseCodex(config.providers() == null ? null : config.providers().openai())) {
             Config.ProviderInfo openaiInfo = config.providers() == null ? null : config.providers().openai();
             AuthStore.AuthCredential credential = AuthStore.loadCredential("openai");
-            String token = credential != null && hasText(credential.accessToken())
-                ? credential.accessToken()
-                : resolved.apiKey();
-            String accountId = credential == null ? null : credential.accountId();
-
-            if (!hasText(token)) {
+            if (credential == null || !hasText(credential.accessToken())) {
                 throw new IllegalArgumentException(
                     "Provider 'openai' is configured for auth_method='"
                         + providerAuthMethod(openaiInfo)
@@ -82,9 +123,12 @@ public class ProviderFactory {
                 );
             }
 
+            String token = credential.accessToken();
+            String accountId = credential.accountId();
             String apiBase = hasText(providerApiBase(openaiInfo)) ? providerApiBase(openaiInfo) : CODEX_DEFAULT_BASE;
+            CodexBackend.AuthTokenSource tokenSource = createOpenAiCodexTokenSource();
             return new UnifiedBackendProvider(
-                new CodexBackend(apiBase, token, accountId, new HttpJsonClient()),
+                new CodexBackend(apiBase, token, accountId, tokenSource, new HttpJsonClient(providerProxy(openaiInfo))),
                 resolved.model(),
                 backendOptions(maxTokens, temperature)
             );
@@ -95,15 +139,17 @@ public class ProviderFactory {
                 resolved.apiKey(),
                 resolved.model(),
                 maxTokens,
-                temperature
+                temperature,
+                resolved.proxy()
             );
-            case "openai", "openrouter", "groq", "zhipu", "gemini", "vllm" -> new OpenAICompatibleProvider(
+            case "openai", "openrouter", "groq", "zhipu", "gemini", "vllm", "nvidia" -> new OpenAICompatibleProvider(
                 resolved.provider(),
                 resolved.apiKey(),
                 resolved.apiBase(),
                 resolved.model(),
                 maxTokens,
-                temperature
+                temperature,
+                resolved.proxy()
             );
             default -> throw new IllegalArgumentException("Unknown provider: " + resolved.provider());
         };
@@ -116,7 +162,7 @@ public class ProviderFactory {
             if (explicitProvider == null) {
                 throw new IllegalArgumentException(
                     "Unsupported provider: " + configuredProvider
-                        + ". Supported: anthropic, openai, openrouter, groq, zhipu, gemini, vllm, claude-cli, github_copilot"
+                        + ". Supported: anthropic, openai, openrouter, groq, zhipu, gemini, vllm, nvidia, claude-cli, github_copilot"
                 );
             }
 
@@ -172,7 +218,7 @@ public class ProviderFactory {
             return resolveByProvider(providers, "anthropic", model);
         }
 
-        if (lowerModel.contains("gpt") || lowerModel.startsWith("openai/")) {
+        if (isOpenAiModelHint(lowerModel)) {
             return resolveByProvider(providers, "openai", model);
         }
 
@@ -189,7 +235,7 @@ public class ProviderFactory {
         }
 
         if (lowerModel.contains("nvidia") || lowerModel.startsWith("nvidia/")) {
-            return resolveByProvider(providers, "vllm", model);
+            return resolveByProvider(providers, "nvidia", model);
         }
 
         return null;
@@ -223,7 +269,8 @@ public class ProviderFactory {
             provider,
             resolveModel(provider, requestedModel),
             credential,
-            apiBase
+            apiBase,
+            providerProxy(providerInfo)
         );
     }
 
@@ -243,6 +290,7 @@ public class ProviderFactory {
             case "zhipu" -> providers.zhipu();
             case "gemini" -> providers.gemini();
             case "vllm" -> providers.vllm();
+            case "nvidia" -> providers.nvidia();
             case "github_copilot" -> providers.githubCopilot();
             default -> null;
         };
@@ -270,6 +318,10 @@ public class ProviderFactory {
 
     private static String providerApiBase(Config.ProviderInfo provider) {
         return provider == null ? null : provider.apiBase();
+    }
+
+    private static String providerProxy(Config.ProviderInfo provider) {
+        return provider == null ? null : provider.proxy();
     }
 
     private static String providerAuthMethod(Config.ProviderInfo provider) {
@@ -313,6 +365,7 @@ public class ProviderFactory {
             case "zhipu" -> hasText(configured) ? configured : ZHIPU_DEFAULT_BASE;
             case "gemini" -> hasText(configured) ? configured : GEMINI_DEFAULT_BASE;
             case "vllm" -> configured;
+            case "nvidia" -> hasText(configured) ? configured : NVIDIA_DEFAULT_BASE;
             case "github_copilot" -> hasText(configured) ? configured : GITHUB_COPILOT_DEFAULT_BASE;
             default -> null;
         };
@@ -320,6 +373,13 @@ public class ProviderFactory {
 
     private static String resolveModel(String provider, String requestedModel) {
         if (hasText(requestedModel)) {
+            int separator = requestedModel.indexOf('/');
+            if (separator > 0) {
+                String prefix = requestedModel.substring(0, separator);
+                if ("nvidia".equals(prefix)) {
+                    return requestedModel.substring(separator + 1);
+                }
+            }
             return requestedModel;
         }
 
@@ -331,26 +391,75 @@ public class ProviderFactory {
             case "zhipu" -> ZHIPU_DEFAULT_MODEL;
             case "gemini" -> GEMINI_DEFAULT_MODEL;
             case "vllm" -> VLLM_DEFAULT_MODEL;
+            case "nvidia" -> NVIDIA_DEFAULT_MODEL;
             case "claude-cli" -> CLAUDE_CODE_DEFAULT_MODEL;
             case "github_copilot" -> GITHUB_COPILOT_DEFAULT_MODEL;
             default -> OPENAI_DEFAULT_MODEL;
         };
     }
 
-    private static boolean shouldUseCodex(Config.ProviderInfo openaiInfo) {
-        String authMethod = normalize(providerAuthMethod(openaiInfo));
+    private static boolean shouldUseAuthMethod(Config.ProviderInfo info) {
+        String authMethod = normalize(providerAuthMethod(info));
         return "oauth".equals(authMethod) || "token".equals(authMethod);
+    }
+
+    private static boolean shouldUseCodex(Config.ProviderInfo openaiInfo) {
+        return shouldUseAuthMethod(openaiInfo);
+    }
+
+    private static AnthropicProvider.TokenSource createAnthropicTokenSource() {
+        return () -> {
+            AuthStore.AuthCredential credential = AuthStore.loadCredential("anthropic");
+            if (credential == null || !hasText(credential.accessToken())) {
+                throw new IllegalArgumentException(
+                    "No Anthropic token found. Run `jclaw auth login --provider anthropic`."
+                );
+            }
+            return credential.accessToken();
+        };
+    }
+
+    private static CodexBackend.AuthTokenSource createOpenAiCodexTokenSource() {
+        return () -> {
+            synchronized (OPENAI_TOKEN_SOURCE_LOCK) {
+                AuthStore.AuthCredential credential = AuthStore.loadCredential("openai");
+                if (credential == null) {
+                    throw new IllegalArgumentException(
+                        "No OpenAI token found. Run `jclaw auth login --provider openai`."
+                    );
+                }
+
+                if ("oauth".equals(normalize(credential.authMethod()))
+                    && credential.needsRefresh()
+                    && hasText(credential.refreshToken())) {
+                    OpenAIOAuthService oauthService = new OpenAIOAuthService();
+                    AuthStore.AuthCredential refreshed = oauthService.refreshAccessToken(credential);
+                    AuthStore.saveCredential("openai", refreshed);
+                    credential = refreshed;
+                }
+
+                String token = credential.accessToken();
+                String accountId = credential.accountId();
+                if (!hasText(token)) {
+                    throw new IllegalArgumentException(
+                        "No OpenAI token found. Run `jclaw auth login --provider openai`."
+                    );
+                }
+                return new CodexBackend.AuthToken(token, accountId);
+            }
+        };
     }
 
     private static String canonicalProvider(String provider) {
         return switch (provider) {
             case "anthropic", "claude" -> "anthropic";
-            case "openai", "gpt" -> "openai";
+            case "openai" -> "openai";
             case "openrouter" -> "openrouter";
             case "groq" -> "groq";
             case "zhipu", "glm" -> "zhipu";
             case "gemini", "google" -> "gemini";
-            case "vllm", "nvidia" -> "vllm";
+            case "vllm" -> "vllm";
+            case "nvidia" -> "nvidia";
             case "claude-cli", "claude-code", "claudecode" -> "claude-cli";
             case "github_copilot", "copilot" -> "github_copilot";
             default -> null;
@@ -359,6 +468,20 @@ public class ProviderFactory {
 
     private static boolean isClaudeCodeAlias(String provider) {
         return "claude-cli".equals(provider) || "claude-code".equals(provider) || "claudecode".equals(provider);
+    }
+
+    private static boolean isOpenAiModelHint(String model) {
+        for (String prefix : OPENAI_MODEL_PREFIXES) {
+            if (model.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return model.startsWith("openai/");
+    }
+
+    private static boolean providersAllowsDangerousPermissions(Config.ProvidersConfig providers) {
+        Config.ProviderInfo anthropic = providers == null ? null : providers.anthropic();
+        return anthropic != null && anthropic.allowDangerousPermissions();
     }
 
     private static boolean isGitHubCopilotAlias(String provider) {
@@ -374,10 +497,6 @@ public class ProviderFactory {
 
     private static String normalize(String value) {
         return value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     private static String describeExplicitProviderError(Config.ProvidersConfig providers, String provider) {
@@ -424,6 +543,7 @@ public class ProviderFactory {
         String provider,
         String model,
         String apiKey,
-        String apiBase
+        String apiBase,
+        String proxy
     ) {}
 }

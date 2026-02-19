@@ -115,8 +115,8 @@ class AgentLoopToolExecutionTest {
         Config baseConfig = ConfigLoader.createDefault();
         Config.AgentDefaults defaults = baseConfig.agents().defaults();
         // Keep this test deterministic by avoiding async summarization side-effects.
-        Config config = new Config(
-            new Config.AgentsConfig(new Config.AgentDefaults(
+        Config config = ConfigLoader.createDefault()
+            .withAgents(new Config.AgentsConfig(new Config.AgentDefaults(
                 defaults.workspace(),
                 defaults.restrictToWorkspace(),
                 defaults.provider(),
@@ -124,14 +124,7 @@ class AgentLoopToolExecutionTest {
                 defaults.maxTokens(),
                 defaults.temperature(),
                 5
-            )),
-            baseConfig.channels(),
-            baseConfig.providers(),
-            baseConfig.gateway(),
-            baseConfig.tools(),
-            baseConfig.heartbeat(),
-            baseConfig.devices()
-        );
+            )));
         AtomicInteger callCount = new AtomicInteger(0);
 
         // Mock LLM that keeps requesting tools (infinite loop scenario)

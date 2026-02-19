@@ -45,10 +45,17 @@ public class WriteFileTool implements Tool {
     @Override
     public ToolResult execute(Map<String, Object> args) {
         try {
-            String pathStr = (String) args.get("path");
-            String content = (String) args.get("content");
+            String pathStr = stringArg(args, "path");
+            if (pathStr == null || pathStr.isBlank()) {
+                return ToolResult.error("path is required and must be a string");
+            }
 
-            Path targetPath = workspace.resolve(pathStr).toAbsolutePath().normalize();
+            String content = stringArg(args, "content");
+            if (content == null) {
+                return ToolResult.error("content is required and must be a string");
+            }
+
+            Path targetPath = resolvePath(pathStr);
 
             if (restrictToWorkspace && !targetPath.startsWith(workspace)) {
                 return ToolResult.error("Path is outside working directory");
@@ -61,5 +68,21 @@ public class WriteFileTool implements Tool {
         } catch (Exception e) {
             return ToolResult.error("Failed to write file: " + e.getMessage());
         }
+    }
+
+    private Path resolvePath(String pathStr) {
+        Path path = Path.of(pathStr);
+        if (path.isAbsolute()) {
+            throw new IllegalArgumentException("absolute paths are not allowed");
+        }
+        return workspace.resolve(path).toAbsolutePath().normalize();
+    }
+
+    private static String stringArg(Map<String, Object> args, String key) {
+        if (args == null) {
+            return null;
+        }
+        Object value = args.get(key);
+        return value instanceof String ? (String) value : null;
     }
 }

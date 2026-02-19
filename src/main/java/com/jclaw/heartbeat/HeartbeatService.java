@@ -1,6 +1,8 @@
 package com.jclaw.heartbeat;
 
 import com.jclaw.bus.MessageBus;
+import com.jclaw.bus.PublishFailureReason;
+import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.state.StateManager;
 import com.jclaw.tools.ToolResult;
@@ -10,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.Executors;
@@ -33,6 +36,7 @@ public class HeartbeatService {
     private StateManager stateManager;
     private ScheduledExecutorService scheduler;
     private volatile boolean running;
+    private volatile boolean stopped;
 
     @FunctionalInterface
     public interface HeartbeatHandler {
@@ -45,6 +49,7 @@ public class HeartbeatService {
         this.enabled = enabled;
         this.handler = handler;
         this.running = false;
+        this.stopped = false;
     }
 
     public void setMessageBus(MessageBus messageBus) {
@@ -66,6 +71,7 @@ public class HeartbeatService {
             return;
         }
 
+        stopped = false;
         scheduler = Executors.newSingleThreadScheduledExecutor();
         running = true;
 
@@ -87,8 +93,17 @@ public class HeartbeatService {
         }
 
         running = false;
+        stopped = true;
         if (scheduler != null) {
             scheduler.shutdownNow();
+            try {
+                if (!scheduler.awaitTermination(2, TimeUnit.SECONDS)) {
+                    scheduler.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                scheduler.shutdownNow();
+            }
             scheduler = null;
         }
 
@@ -101,6 +116,9 @@ public class HeartbeatService {
 
     public void executeHeartbeat() {
         if (!enabled) {
+            return;
+        }
+        if (stopped) {
             return;
         }
 
@@ -127,7 +145,8 @@ public class HeartbeatService {
                 String errorMessage = result.getContentForLLM();
                 log.error("Heartbeat handler returned error: {}", errorMessage);
                 if (result.error() != null) {
-                    log.error("Heartbeat handler error details", result.error());
+                    log.debug("Heartbeat handler error details: {}", result.error().getClass().getName());
+                    log.debug("Heartbeat handler error message: {}", result.error().getMessage());
                 }
                 logToFile("ERROR", "Heartbeat error: " + errorMessage);
                 return;
@@ -254,11 +273,23 @@ public class HeartbeatService {
             }
 
             // Format heartbeat notification
-            String notification = "🫀 **Heartbeat Alert**\n\n" + result;
+            String notification = "Heartbeat Alert: " + result;
 
             // Publish to message bus
             OutboundMessage outbound = new OutboundMessage(channel, chatId, notification, null);
-            messageBus.publishOutbound(outbound);
+            try {
+                messageBus.publishOutboundOrThrow(outbound);
+            } catch (MessagePublishException e) {
+                if (e.reason() == PublishFailureReason.QUEUE_FULL) {
+                    log.warn("Skipping heartbeat delivery because outbound queue is full for {}:{}", channel, chatId);
+                    logToFile("WARN", "Heartbeat result dropped due to full outbound queue: " + notification);
+                    return;
+                }
+
+                log.error("Failed to deliver heartbeat result for {}:{}", channel, chatId, e);
+                logToFile("ERROR", "Heartbeat result failed to deliver: " + notification);
+                return;
+            }
 
             logToFile("INFO", "Heartbeat result delivered to " + channel + ":" + chatId);
             log.info("Heartbeat result sent to {}:{}", channel, chatId);
@@ -280,8 +311,8 @@ public class HeartbeatService {
             Files.writeString(logFile,
                 logLine,
                 Files.exists(logFile)
-                    ? java.nio.file.StandardOpenOption.APPEND
-                    : java.nio.file.StandardOpenOption.CREATE);
+                    ? StandardOpenOption.APPEND
+                    : StandardOpenOption.CREATE);
         } catch (IOException e) {
             log.error("Failed to write to heartbeat.log", e);
         }

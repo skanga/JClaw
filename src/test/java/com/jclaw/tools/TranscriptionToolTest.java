@@ -1,22 +1,27 @@
 package com.jclaw.tools;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.HashMap;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class TranscriptionToolTest {
+    private static final String API_KEY = "test-api-key";
 
     @Test
-    void testTranscriptionToolCreation() {
-        TranscriptionTool tool = new TranscriptionTool("test-api-key");
+    void testTranscriptionToolCreation(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         assertNotNull(tool);
         assertEquals("transcribe_audio", tool.name());
     }
 
     @Test
-    void testGetDescription() {
-        TranscriptionTool tool = new TranscriptionTool("test-api-key");
+    void testGetDescription(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         String description = tool.description();
 
         assertNotNull(description);
@@ -25,8 +30,8 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testGetParametersSchema() {
-        TranscriptionTool tool = new TranscriptionTool("test-api-key");
+    void testGetParametersSchema(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         Map<String, Object> params = tool.parameters();
 
         assertNotNull(params);
@@ -50,14 +55,49 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testExecuteWithMissingFile() {
-        TranscriptionTool tool = new TranscriptionTool("test-api-key");
-        Map<String, Object> args = Map.of("file_path", "/nonexistent/file.mp3");
+    void testExecuteWithMissingFile(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
+        Map<String, Object> args = Map.of("file_path", "nonexistent/file.mp3");
 
         ToolResult result = tool.execute(args);
 
         assertNotNull(result);
         assertTrue(result.isError());
         assertTrue(result.forLLM().contains("not found"));
+    }
+
+    @Test
+    void testExecuteRejectsPathTraversal(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString(), true);
+        Map<String, Object> args = Map.of("file_path", "../outside.mp3");
+
+        ToolResult result = tool.execute(args);
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase().contains("outside"));
+    }
+
+    @Test
+    void testExecuteRejectsAbsolutePathWhenRestricted(@TempDir Path workspace) {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString(), true);
+        Map<String, Object> args = Map.of("file_path", workspace.resolveSibling("outside.mp3"));
+
+        ToolResult result = tool.execute(args);
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase().contains("absolute"));
+    }
+
+    @Test
+    void registersNetworkExecutorShutdownHook() throws Exception {
+        TranscriptionTool tool = new TranscriptionTool(API_KEY, "workspace");
+        Thread shutdownHook = TranscriptionTool.shutdownHookForTesting();
+        assertEquals("jclaw-transcription-executor-shutdown", shutdownHook.getName());
+        assertTrue(TranscriptionTool.activeInstancesForTesting().contains(tool));
+        assertTrue(Runtime.getRuntime().removeShutdownHook(shutdownHook), "shutdown hook should be registered");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        tool.shutdown();
+        assertFalse(TranscriptionTool.activeInstancesForTesting().contains(tool));
     }
 }

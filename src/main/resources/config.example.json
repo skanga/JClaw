@@ -14,37 +14,58 @@
     "anthropic": {
       "api_key": "",
       "api_base": "",
-      "auth_method": ""
+      "proxy": "",
+      "auth_method": "",
+      "allow_dangerous_permissions": false
     },
     "openai": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
     },
     "openrouter": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
     },
     "groq": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
     },
     "zhipu": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
     },
     "gemini": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
     },
     "vllm": {
       "api_key": "",
       "api_base": "",
+      "proxy": "",
       "auth_method": ""
+    },
+    "nvidia": {
+      "api_key": "",
+      "api_base": "",
+      "proxy": "",
+      "auth_method": ""
+    },
+    "github_copilot": {
+      "api_key": "",
+      "api_base": "localhost:4321",
+      "proxy": "",
+      "auth_method": "",
+      "connect_mode": "grpc"
     }
   },
   "tools": {

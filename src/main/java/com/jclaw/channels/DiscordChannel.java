@@ -1,6 +1,7 @@
 package com.jclaw.channels;
 
 import com.jclaw.bus.InboundMessage;
+import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
@@ -187,7 +188,26 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
             null
         );
 
-        messageBus.publishInbound(inbound);
+        try {
+            messageBus.publishInboundOrThrow(inbound);
+        } catch (MessagePublishException e) {
+            log.warn("Dropping Discord message due to full queue: chatId={}", channelId);
+            sendMessageFailure(channelId);
+            return;
+        }
+    }
+
+    private void sendMessageFailure(String channelId) {
+        try {
+            MessageChannel channel = jda.getChannelById(MessageChannel.class, channelId);
+            if (channel == null) {
+                return;
+            }
+            channel.sendMessage("JClaw is currently busy. Please try again in a moment.")
+                .queue();
+        } catch (Exception e) {
+            log.debug("Failed to send Discord queue saturation notice", e);
+        }
     }
 
     @Override
@@ -197,6 +217,10 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         }
         if (!running) {
             log.warn("Ignoring outbound Discord message while channel is not running");
+            return;
+        }
+        if (jda == null) {
+            log.debug("Ignoring outbound Discord message while JDA is not initialized");
             return;
         }
         sendResponse(msg);
@@ -212,14 +236,22 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
 
             // Check for file attachments
             if (msg.metadata() != null && msg.metadata().containsKey("file_path")) {
-                String filePath = (String) msg.metadata().get("file_path");
-                File file = new File(filePath);
-                if (file.exists()) {
-                    channel.sendFiles(FileUpload.fromData(file))
-                        .setContent(msg.content() != null ? msg.content() : "")
-                        .queue();
+                String filePath = asString(msg.metadata().get("file_path"));
+                if (filePath == null || filePath.isBlank()) {
+                    log.warn("Ignoring malformed Discord file attachment metadata");
                     return;
                 }
+
+                File file = new File(filePath);
+                if (!file.exists() || !file.isFile()) {
+                    log.warn("Ignoring malformed or missing Discord file attachment: {}", filePath);
+                    return;
+                }
+
+                channel.sendFiles(FileUpload.fromData(file))
+                    .setContent(msg.content() != null ? msg.content() : "")
+                    .queue();
+                return;
             }
 
             // Check for rich embed
@@ -230,7 +262,13 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
                     return;
                 }
 
-                MessageEmbed embed = buildEmbed(embedData);
+                MessageEmbed embed;
+                try {
+                    embed = buildEmbed(embedData);
+                } catch (NumberFormatException e) {
+                    log.warn("Ignoring outbound Discord embed payload due to invalid numeric field");
+                    return;
+                }
 
                 if (msg.content() != null && !msg.content().isEmpty()) {
                     channel.sendMessage(msg.content())
@@ -252,8 +290,12 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
 
             // Check for reactions to add
             if (msg.metadata() != null && msg.metadata().containsKey("react_to")) {
-                String messageId = (String) msg.metadata().get("react_to");
-                String reaction = (String) msg.metadata().get("reaction");
+                String messageId = asString(msg.metadata().get("react_to"));
+                String reaction = asString(msg.metadata().get("reaction"));
+                if (messageId == null || reaction == null) {
+                    log.warn("Ignoring malformed Discord reaction metadata");
+                    return;
+                }
 
                 channel.retrieveMessageById(messageId).queue(
                     message -> message.addReaction(Emoji.fromUnicode(reaction)).queue(),
@@ -273,7 +315,7 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
     /**
      * Build a Discord embed from metadata
      */
-    private MessageEmbed buildEmbed(Map<?, ?> embedData) {
+    MessageEmbed buildEmbed(Map<?, ?> embedData) {
         EmbedBuilder builder = new EmbedBuilder();
 
         if (embedData.containsKey("title")) {
@@ -340,18 +382,18 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         return builder.build();
     }
 
-    private boolean asBoolean(Object value) {
+    boolean asBoolean(Object value) {
         if (value instanceof Boolean bool) {
             return bool;
         }
         return Boolean.parseBoolean(asString(value));
     }
 
-    private String asString(Object value) {
+    String asString(Object value) {
         return value != null ? value.toString() : null;
     }
 
-    private static void appendLine(StringBuilder builder, String line) {
+    void appendLine(StringBuilder builder, String line) {
         if (line == null || line.isBlank()) {
             return;
         }
@@ -361,7 +403,7 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         builder.append(line);
     }
 
-    private String appendContent(String content, String suffix) {
+    String appendContent(String content, String suffix) {
         String base = content == null ? "" : content;
         if (base.isBlank()) {
             return suffix;
@@ -369,7 +411,7 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         return base + "\n" + suffix;
     }
 
-    private boolean isAudioAttachment(Message.Attachment attachment) {
+    boolean isAudioAttachment(Message.Attachment attachment) {
         if (attachment == null) {
             return false;
         }
@@ -378,10 +420,10 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
             return true;
         }
         String filename = attachment.getFileName();
-        return hasAudioExtension(filename);
+        return ChannelAttachmentUtils.hasAudioExtension(filename);
     }
 
-    private String downloadAttachmentToTemp(Message.Attachment attachment) {
+    String downloadAttachmentToTemp(Message.Attachment attachment) {
         if (attachment == null || attachment.getUrl() == null || attachment.getUrl().isBlank()) {
             return null;
         }
@@ -389,7 +431,7 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         return MediaDownloader.downloadToTemp(attachment.getUrl(), extension);
     }
 
-    private String transcribeDiscordAudio(String localPath, String fileName) {
+    String transcribeDiscordAudio(String localPath, String fileName) {
         String label = fileName == null || fileName.isBlank() ? "audio" : fileName;
         if (localPath == null || localPath.isBlank()) {
             return "[audio: " + label + "]";
@@ -415,31 +457,8 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         }
     }
 
-    private boolean hasAudioExtension(String filename) {
-        if (filename == null || filename.isBlank()) {
-            return false;
-        }
-        String normalized = filename.toLowerCase(Locale.ROOT);
-        return normalized.endsWith(".ogg")
-            || normalized.endsWith(".oga")
-            || normalized.endsWith(".mp3")
-            || normalized.endsWith(".wav")
-            || normalized.endsWith(".m4a")
-            || normalized.endsWith(".aac")
-            || normalized.endsWith(".flac")
-            || normalized.endsWith(".opus")
-            || normalized.endsWith(".webm");
+    String extensionFromFilename(String fileName, String fallback) {
+        return ChannelAttachmentUtils.extensionFromFilename(fileName, fallback);
     }
 
-    private String extensionFromFilename(String filename, String fallback) {
-        if (filename == null || filename.isBlank()) {
-            return fallback;
-        }
-        int dot = filename.lastIndexOf('.');
-        if (dot < 0 || dot == filename.length() - 1) {
-            return fallback;
-        }
-        String ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT);
-        return ext.isBlank() ? fallback : ext;
-    }
 }

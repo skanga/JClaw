@@ -2,6 +2,7 @@ package com.jclaw.channels;
 
 import com.jclaw.bus.InboundMessage;
 import com.jclaw.bus.MessageBus;
+import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
 import com.jclaw.voice.GroqTranscriber;
@@ -12,6 +13,7 @@ import com.slack.api.bolt.socket_mode.SocketModeApp;
 import com.slack.api.methods.SlackApiException;
 import com.slack.api.methods.response.auth.AuthTestResponse;
 import com.slack.api.methods.response.users.UsersInfoResponse;
+import com.slack.api.model.File;
 import com.slack.api.model.User;
 import com.slack.api.model.event.MessageEvent;
 import com.slack.api.model.event.AppMentionEvent;
@@ -21,6 +23,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -32,6 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class SlackChannel extends AbstractChannel implements TranscriberAwareChannel {
     private static final Logger log = LoggerFactory.getLogger(SlackChannel.class);
+    private static final long PENDING_STATE_TTL_MILLIS = 300_000; // 5 minutes
+    private static final int MAX_PENDING_STATES = 2_000;
 
     private final String botToken;
     private final String appToken;
@@ -39,19 +44,20 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
     private final App app;
     private SocketModeApp socketModeApp;
     private String botUserId;
-    private final Map<String, MessageRef> pendingAcks = new ConcurrentHashMap<>();
-    private final Map<String, MessageResponder> pendingResponses = new ConcurrentHashMap<>();
-    private final Map<String, String> userIdToUsername = new ConcurrentHashMap<>();
+    final Map<String, MessageRef> pendingAcks = new ConcurrentHashMap<>();
+    final Map<String, MessageResponder> pendingResponses = new ConcurrentHashMap<>();
+    final Map<String, Long> pendingStateCreatedAt = new ConcurrentHashMap<>();
+    final Map<String, String> userIdToUsername = new ConcurrentHashMap<>();
     private volatile GroqTranscriber transcriber;
 
     /**
      * Reference to a Slack message for reaction tracking
      */
-    private record MessageRef(String channel, String timestamp) {
+    record MessageRef(String channel, String timestamp) {
     }
 
     @FunctionalInterface
-    private interface MessageResponder {
+    interface MessageResponder {
         void respond(String content) throws Exception;
     }
 
@@ -79,7 +85,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
 
         // Handle slash commands (matches Go behavior)
         this.app.command("/jclaw", (req, ctx) -> {
-            handleSlashCommand(req.getPayload(), text -> ctx.ack(text));
+            handleSlashCommand(req.getPayload(), null);
             return ctx.ack();
         });
     }
@@ -130,6 +136,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         running = false;
         pendingResponses.clear();
         pendingAcks.clear();
+        pendingStateCreatedAt.clear();
 
         if (socketModeApp != null) {
             try {
@@ -145,7 +152,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
     /**
      * Handle incoming Slack message event
      */
-    private void handleMessage(MessageEvent event, MessageResponder responder) {
+    void handleMessage(MessageEvent event, MessageResponder responder) {
         String chatId = null;
         try {
             if (event == null) {
@@ -160,11 +167,14 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
             }
 
             // Ignore our own messages
-            if (botUserId.equals(event.getUser())) {
+            String userId = event.getUser();
+            if (userId == null) {
+                log.debug("Ignoring Slack message with missing user");
                 return;
             }
-
-            String userId = event.getUser();
+            if (botUserId != null && botUserId.equals(userId)) {
+                return;
+            }
             String username = getUserName(userId);
 
             // Check allowlist using base class method
@@ -186,12 +196,12 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
             }
 
             // Handle attached files (including audio transcription parity with Go).
-            List<com.slack.api.model.File> files = event.getFiles();
+            List<File> files = event.getFiles();
             if (files != null && !files.isEmpty()) {
                 List<Map<String, String>> fileMetadata = new ArrayList<>();
                 List<String> localMediaPaths = new ArrayList<>();
 
-                for (com.slack.api.model.File file : files) {
+                for (File file : files) {
                     Map<String, String> fileInfo = new HashMap<>();
                     fileInfo.put("id", file.getId());
                     fileInfo.put("name", file.getName());
@@ -229,10 +239,6 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 chatId = channelId + "/" + event.getThreadTs();
             }
 
-            // Track message for completion reaction
-            pendingAcks.put(chatId, new MessageRef(channelId, timestamp));
-            pendingResponses.put(chatId, responder);
-
             // Publish to message bus
             InboundMessage inbound = new InboundMessage(
                 "slack",
@@ -244,7 +250,15 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 null
             );
 
-            messageBus.publishInbound(inbound);
+            try {
+                messageBus.publishInboundOrThrow(inbound);
+            } catch (MessagePublishException e) {
+                notifyInboundPublishRejected(chatId, responder);
+                return;
+            }
+
+            // Track message for completion reaction
+            trackPendingState(chatId, new MessageRef(channelId, timestamp), responder);
         } catch (Exception e) {
             if (chatId != null) {
                 cleanupPendingState(chatId);
@@ -254,15 +268,23 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
     }
 
     private void handleAppMention(AppMentionEvent event, MessageResponder responder) {
+        String chatId = null;
         try {
+            if (event == null) {
+                return;
+            }
             String userId = event.getUser();
+            if (userId == null) {
+                log.debug("Ignoring Slack app mention with missing user");
+                return;
+            }
             String channelId = event.getChannel();
             String text = event.getText();
             String threadTs = event.getThreadTs();
             String timestamp = event.getTs();
 
             // Skip bot's own messages
-            if (userId.equals(botUserId)) {
+            if (botUserId != null && botUserId.equals(userId)) {
                 return;
             }
 
@@ -273,7 +295,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
             }
 
             // Build chat ID (matches Go: channelID/threadTS or channelID/messageTS)
-            String chatId = threadTs != null && !threadTs.isBlank()
+            chatId = threadTs != null && !threadTs.isBlank()
                 ? channelId + "/" + threadTs
                 : channelId + "/" + timestamp;
 
@@ -287,10 +309,6 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 log.debug("Failed to add eyes reaction to app mention", e);
             }
 
-            // Track for completion
-            pendingAcks.put(chatId, new MessageRef(channelId, timestamp));
-            pendingResponses.put(chatId, responder);
-
             // Publish to message bus
             InboundMessage inbound = new InboundMessage(
                 "slack",
@@ -302,16 +320,31 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 null
             );
 
-            messageBus.publishInbound(inbound);
+            try {
+                messageBus.publishInboundOrThrow(inbound);
+            } catch (MessagePublishException e) {
+                notifyInboundPublishRejected(chatId, responder);
+                return;
+            }
+
+            trackPendingState(chatId, new MessageRef(channelId, timestamp), responder);
             log.debug("App mention handled: userId={}, chatId={}", userId, chatId);
         } catch (Exception e) {
+            if (chatId != null) {
+                cleanupPendingState(chatId);
+            }
             log.error("Error handling Slack app mention", e);
         }
     }
 
-    private void handleSlashCommand(SlashCommandPayload payload, MessageResponder responder) {
+    void handleSlashCommand(SlashCommandPayload payload, MessageResponder responder) {
+        String chatId = null;
         try {
             String userId = payload.getUserId();
+            if (userId == null) {
+                log.debug("Ignoring Slack slash command with missing user");
+                return;
+            }
             String channelId = payload.getChannelId();
             String text = payload.getText();
             String command = payload.getCommand();
@@ -327,10 +360,11 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 text = "help";
             }
 
-            String chatId = channelId;
-
-            // Track for response
-            pendingResponses.put(chatId, responder);
+            chatId = channelId;
+            if (responder == null) {
+                String responseChannel = chatId;
+                responder = content -> sendSlashResponse(responseChannel, content);
+            }
 
             // Publish to message bus with command metadata
             var metadata = new HashMap<String, Object>();
@@ -348,25 +382,72 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 null
             );
 
-            messageBus.publishInbound(inbound);
+            try {
+                messageBus.publishInboundOrThrow(inbound);
+            } catch (MessagePublishException e) {
+                notifyInboundPublishRejected(chatId, responder);
+                return;
+            }
+
+            // Track for response
+            trackPendingState(chatId, null, responder);
             log.debug("Slash command handled: userId={}, command={}, text={}", userId, command, text);
         } catch (Exception e) {
+            if (chatId != null) {
+                cleanupPendingState(chatId);
+            }
             log.error("Error handling Slack slash command", e);
         }
     }
 
-    private void cleanupPendingState(String chatId) {
-        pendingAcks.remove(chatId);
-        pendingResponses.remove(chatId);
+    void sendSlashResponse(String chatId, String content) {
+        if (chatId == null || chatId.isBlank()) {
+            return;
+        }
+
+        try {
+            slack.methods(botToken).chatPostMessage(req -> req
+                .channel(chatId)
+                .text(content));
+        } catch (Exception e) {
+            log.error("Failed to send Slack slash command response to {}", chatId, e);
+        }
     }
 
-    private void sendResponse(OutboundMessage msg) {
-        try {
-            String chatId = msg.chatId();
-            if (chatId == null || chatId.isBlank()) {
-                return;
-            }
+    void cleanupPendingState(String chatId) {
+        pendingAcks.remove(chatId);
+        pendingResponses.remove(chatId);
+        pendingStateCreatedAt.remove(chatId);
+    }
 
+    void trackPendingState(String chatId, MessageRef ackRef, MessageResponder responder) {
+        if (chatId == null || chatId.isBlank()) {
+            return;
+        }
+
+        if (ackRef != null) {
+            pendingAcks.put(chatId, ackRef);
+        } else {
+            pendingAcks.remove(chatId);
+        }
+
+        if (responder != null) {
+            pendingResponses.put(chatId, responder);
+        } else {
+            pendingResponses.remove(chatId);
+        }
+        pendingStateCreatedAt.put(chatId, System.currentTimeMillis());
+        prunePendingState();
+    }
+
+    void sendResponse(OutboundMessage msg) {
+        String chatId = msg == null ? null : msg.chatId();
+        if (chatId == null || chatId.isBlank()) {
+            return;
+        }
+
+        MessageRef ref = null;
+        try {
             boolean replied = false;
             MessageResponder responder = pendingResponses.remove(chatId);
             if (responder != null) {
@@ -382,12 +463,37 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
                 sendViaWebApi(msg);
             }
 
-            MessageRef ref = pendingAcks.remove(chatId);
+            ref = pendingAcks.remove(chatId);
             if (ref != null) {
                 addReaction(ref.channel, ref.timestamp, "white_check_mark");
             }
         } catch (Exception e) {
             log.error("Error handling Slack message", e);
+        } finally {
+            cleanupPendingState(chatId);
+        }
+    }
+
+    void prunePendingState() {
+        prunePendingState(System.currentTimeMillis());
+    }
+
+    void prunePendingState(long now) {
+        long cutoff = now - PENDING_STATE_TTL_MILLIS;
+        for (Map.Entry<String, Long> entry : new ArrayList<>(pendingStateCreatedAt.entrySet())) {
+            if (entry.getValue() < cutoff) {
+                cleanupPendingState(entry.getKey());
+            }
+        }
+
+        int pendingSize = pendingStateCreatedAt.size();
+        if (pendingSize > MAX_PENDING_STATES) {
+            int toEvict = pendingSize - MAX_PENDING_STATES;
+            List<Map.Entry<String, Long>> sorted = new ArrayList<>(pendingStateCreatedAt.entrySet());
+            sorted.sort(Comparator.comparingLong(Map.Entry::getValue));
+            for (int i = 0; i < toEvict && i < sorted.size(); i++) {
+                cleanupPendingState(sorted.get(i).getKey());
+            }
         }
     }
 
@@ -403,7 +509,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         sendResponse(msg);
     }
 
-    private void sendViaWebApi(OutboundMessage msg) throws SlackApiException, IOException {
+    void sendViaWebApi(OutboundMessage msg) throws SlackApiException, IOException {
         String channelId = msg.chatId();
         String threadTs = null;
 
@@ -426,7 +532,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         });
     }
 
-    private String downloadSlackFile(com.slack.api.model.File file) {
+    String downloadSlackFile(File file) {
         if (file == null) {
             return null;
         }
@@ -439,7 +545,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
             return null;
         }
 
-        String extension = extensionFromFilename(file.getName(), "bin");
+        String extension = ChannelAttachmentUtils.extensionFromFilename(file.getName(), "bin");
         return MediaDownloader.downloadToTemp(
             downloadUrl,
             extension,
@@ -447,7 +553,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         );
     }
 
-    private boolean isAudioFile(com.slack.api.model.File file) {
+    boolean isAudioFile(File file) {
         if (file == null) {
             return false;
         }
@@ -455,10 +561,10 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         if (mimetype != null && mimetype.toLowerCase(Locale.ROOT).startsWith("audio/")) {
             return true;
         }
-        return hasAudioExtension(file.getName());
+        return ChannelAttachmentUtils.hasAudioExtension(file.getName());
     }
 
-    private String transcribeSlackAudio(String localPath, String fileName) {
+    String transcribeSlackAudio(String localPath, String fileName) {
         String label = fallbackFileName(fileName);
         if (localPath == null || localPath.isBlank()) {
             return "[audio: " + label + "]";
@@ -486,7 +592,7 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         }
     }
 
-    private String appendContentLine(String content, String suffix) {
+    String appendContentLine(String content, String suffix) {
         String base = content == null ? "" : content;
         if (suffix == null || suffix.isBlank()) {
             return base;
@@ -497,36 +603,26 @@ public class SlackChannel extends AbstractChannel implements TranscriberAwareCha
         return base + "\n" + suffix;
     }
 
-    private boolean hasAudioExtension(String filename) {
-        if (filename == null || filename.isBlank()) {
-            return false;
+    private void notifyInboundPublishRejected(String chatId, MessageResponder responder) {
+        String message = "JClaw is currently busy. Please retry your message.";
+        try {
+            if (responder != null) {
+                responder.respond(message);
+            } else {
+                sendViaWebApi(new OutboundMessage("slack", chatId, message, null));
+            }
+        } catch (Exception e) {
+            log.debug("Failed to notify Slack about full inbound queue for chat {}", chatId, e);
         }
-        String normalized = filename.toLowerCase(Locale.ROOT);
-        return normalized.endsWith(".ogg")
-            || normalized.endsWith(".oga")
-            || normalized.endsWith(".mp3")
-            || normalized.endsWith(".wav")
-            || normalized.endsWith(".m4a")
-            || normalized.endsWith(".aac")
-            || normalized.endsWith(".flac")
-            || normalized.endsWith(".opus")
-            || normalized.endsWith(".webm");
+        cleanupPendingState(chatId);
     }
 
-    private String extensionFromFilename(String filename, String fallback) {
-        if (filename == null || filename.isBlank()) {
-            return fallback;
-        }
-        int dot = filename.lastIndexOf('.');
-        if (dot < 0 || dot == filename.length() - 1) {
-            return fallback;
-        }
-        String ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT);
-        return ext.isBlank() ? fallback : ext;
-    }
-
-    private String fallbackFileName(String fileName) {
+    String fallbackFileName(String fileName) {
         return (fileName == null || fileName.isBlank()) ? "audio" : fileName;
+    }
+
+    String extensionFromFilename(String fileName, String fallback) {
+        return ChannelAttachmentUtils.extensionFromFilename(fileName, fallback);
     }
 
     /**

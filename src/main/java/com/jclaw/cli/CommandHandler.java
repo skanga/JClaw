@@ -11,36 +11,31 @@ import java.util.Scanner;
 import java.util.stream.Stream;
 
 public class CommandHandler {
-    public static void onboard() {
-        try {
-            Path configPath = ConfigLoader.getDefaultConfigPath();
+    public static void onboard() throws IOException {
+        Path configPath = ConfigLoader.getDefaultConfigPath();
 
-            if (Files.exists(configPath)) {
-                System.out.println("Config already exists at " + configPath);
-                System.out.print("Overwrite? (y/n): ");
-                Scanner scanner = new Scanner(System.in);
-                String response = scanner.nextLine().trim();
-                if (!response.equalsIgnoreCase("y")) {
-                    System.out.println("Aborted.");
-                    return;
-                }
+        if (Files.exists(configPath)) {
+            System.out.println("Config already exists at " + configPath);
+            System.out.print("Overwrite? (y/n): ");
+            Scanner scanner = new Scanner(System.in);
+            String response = scanner.nextLine().trim();
+            if (!response.equalsIgnoreCase("y")) {
+                System.out.println("Aborted.");
+                return;
             }
-
-            Config config = ConfigLoader.createDefault();
-            ConfigLoader.save(configPath, config);
-
-            Path workspace = Path.of(config.workspacePath());
-            createWorkspaceTemplates(workspace);
-
-            System.out.println("🦞 JClaw is ready!\n");
-            System.out.println("Next steps:");
-            System.out.println("  1. Add your API key to " + configPath);
-            System.out.println("     Get one at: https://openrouter.ai/keys");
-            System.out.println("  2. Chat: jclaw agent -m \"Hello!\"");
-        } catch (Exception e) {
-            System.err.println("Error: " + e.getMessage());
-            e.printStackTrace();
         }
+
+        Config config = ConfigLoader.createDefault();
+        ConfigLoader.save(configPath, config);
+
+        Path workspace = Path.of(config.workspacePath());
+        createWorkspaceTemplates(workspace);
+
+        System.out.println("JClaw is ready!\n");
+        System.out.println("Next steps:");
+        System.out.println("  1. Add your API key to " + configPath);
+        System.out.println("     Get one at: https://openrouter.ai/keys");
+        System.out.println("  2. Chat: jclaw agent -m \"Hello!\"");
     }
 
     private static void createWorkspaceTemplates(Path targetWorkspace) {
@@ -62,7 +57,7 @@ public class CommandHandler {
             // Ensure sessions directory exists (not in templates)
             Files.createDirectories(targetWorkspace.resolve("sessions"));
         } catch (IOException e) {
-            System.err.println("Error copying workspace templates: " + e.getMessage());
+            throw new RuntimeException("Error copying workspace templates: " + e.getMessage(), e);
         }
     }
 

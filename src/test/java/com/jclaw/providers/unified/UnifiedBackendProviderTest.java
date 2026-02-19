@@ -12,11 +12,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class UnifiedBackendProviderTest {
+    @Test
+    void registersBackendExecutorShutdownHook() throws Exception {
+        Thread shutdownHook = UnifiedBackendProvider.shutdownHookForTesting();
+        assertEquals("jclaw-unified-backend-executor-shutdown", shutdownHook.getName());
+        UnifiedBackendProvider provider = new UnifiedBackendProvider(
+            (request, context) -> new UnifiedProviderResponse("ok", List.of(), "end_turn"),
+            "gpt-4o-mini",
+            Map.of()
+        );
+        assertTrue(UnifiedBackendProvider.activeInstancesForTesting().contains(provider));
+        assertTrue(Runtime.getRuntime().removeShutdownHook(shutdownHook), "shutdown hook should be registered");
+        Runtime.getRuntime().addShutdownHook(shutdownHook);
+
+        UnifiedBackendProvider.shutdownExecutor();
+        assertFalse(UnifiedBackendProvider.activeInstancesForTesting().contains(provider));
+    }
 
     @Test
     void generateNormalizesRequestInvokesBackendAndMapsResponse() {
@@ -166,4 +180,5 @@ class UnifiedBackendProviderTest {
             return behavior.invoke(request);
         }
     }
+
 }

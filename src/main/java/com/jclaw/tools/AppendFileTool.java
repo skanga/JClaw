@@ -4,6 +4,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Map;
+import static com.jclaw.util.TextUtils.asString;
+import static com.jclaw.util.TextUtils.hasText;
 
 /**
  * Append content to the end of a file.
@@ -80,16 +82,10 @@ public class AppendFileTool implements Tool {
     }
 
     private Path resolvePath(String pathArg) {
-        Path raw = Path.of(pathArg);
-        Path resolved = raw.isAbsolute() ? raw : workspace.resolve(raw);
-        return resolved.toAbsolutePath().normalize();
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private static String asString(Object value) {
-        return value == null ? null : value.toString();
+        Path path = Path.of(pathArg);
+        if (path.isAbsolute()) {
+            throw new IllegalArgumentException("absolute paths are not allowed");
+        }
+        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 }

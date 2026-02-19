@@ -2,6 +2,7 @@ package com.jclaw.providers.backends;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.providers.backends.copilot.CopilotSessionClient;
 import com.jclaw.providers.unified.UnifiedProviderRequest;
 import com.jclaw.providers.unified.UnifiedProviderResponse;
@@ -16,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GitHubCopilotBackendTest {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMappers.json();
 
     @Test
     void defaultsToGrpcAndSerializesPromptMessages() throws Exception {
@@ -62,6 +63,29 @@ class GitHubCopilotBackendTest {
         assertTrue(error.getMessage().contains("grpc"));
     }
 
+    @Test
+    void forwardsToolCallsFromCopilotResponsePayload() throws Exception {
+        CapturingClient client = new CapturingClient(
+            "Need to read a file.\n{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\"}]}",
+            "tool_calls"
+        );
+        GitHubCopilotBackend backend = new GitHubCopilotBackend(
+            "localhost:4321",
+            null,
+            "gpt-4.1",
+            client
+        );
+
+        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+
+        assertEquals("Need to read a file.", response.content());
+        assertEquals("tool_calls", response.stopReason());
+        assertEquals(1, response.toolCalls().size());
+        assertEquals("call_1", response.toolCalls().getFirst().id());
+        assertEquals("read_file", response.toolCalls().getFirst().name());
+        assertEquals("README.md", response.toolCalls().getFirst().arguments().get("path"));
+    }
+
     private static UnifiedProviderRequest sampleRequest() {
         return new UnifiedProviderRequest(
             List.of(
@@ -76,18 +100,29 @@ class GitHubCopilotBackendTest {
 
     private static final class CapturingClient implements CopilotSessionClient {
         private final String response;
+        private final String stopReason;
         private String prompt;
         private String model;
 
         private CapturingClient(String response) {
             this.response = response;
+            this.stopReason = "end_turn";
+        }
+
+        private CapturingClient(String response, String stopReason) {
+            this.response = response;
+            this.stopReason = stopReason;
         }
 
         @Override
-        public String send(ExecutionContext context, String model, String prompt) {
+        public CopilotSessionClient.CopilotSessionResponse send(
+            ExecutionContext context,
+            String model,
+            String prompt
+        ) {
             this.prompt = prompt;
             this.model = model;
-            return response;
+            return new CopilotSessionClient.CopilotSessionResponse(response, stopReason);
         }
     }
 }

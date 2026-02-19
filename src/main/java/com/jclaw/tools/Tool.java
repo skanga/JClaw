@@ -39,4 +39,9 @@ public interface Tool {
         }
         return execute(args);
     }
+
+    /**
+     * Hook for optional resource cleanup when loop exits.
+     */
+    default void shutdown() {}
 }

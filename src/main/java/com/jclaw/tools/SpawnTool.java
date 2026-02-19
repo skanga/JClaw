@@ -85,12 +85,15 @@ public class SpawnTool implements Tool, ContextualTool {
         ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
         requestContext.throwIfCancelled();
 
-        String task = (String) args.get("task");
+        String task = stringArg(args, "task");
         if (task == null || task.isEmpty()) {
             return ToolResult.error("task is required");
         }
 
-        String label = (String) args.getOrDefault("label", "");
+        String label = stringArg(args, "label");
+        if (label == null) {
+            label = "";
+        }
         String currentChannel = originChannel.get();
         String currentChatId = originChatId.get();
 
@@ -276,5 +279,14 @@ public class SpawnTool implements Tool, ContextualTool {
             return value == null ? "" : value;
         }
         return value.substring(0, maxLen) + "...";
+    }
+
+    private static String stringArg(Map<String, Object> args, String key) {
+        if (args == null) {
+            return null;
+        }
+
+        Object value = args.get(key);
+        return value instanceof String ? (String) value : null;
     }
 }

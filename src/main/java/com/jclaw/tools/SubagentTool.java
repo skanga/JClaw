@@ -7,6 +7,8 @@ import com.jclaw.session.Message;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import static com.jclaw.util.TextUtils.asString;
+import static com.jclaw.util.TextUtils.hasText;
 
 /**
  * Synchronous subagent execution tool.
@@ -74,7 +76,7 @@ public class SubagentTool implements Tool, ContextualTool {
         requestContext.throwIfCancelled();
 
         String task = asString(args.get("task"));
-        if (task == null || task.isBlank()) {
+        if (!hasText(task)) {
             return ToolResult.error("task is required");
         }
 
@@ -109,7 +111,7 @@ public class SubagentTool implements Tool, ContextualTool {
         }
 
         String label = asString(args.get("label"));
-        String labelText = label == null || label.isBlank() ? "(unnamed)" : label;
+        String labelText = hasText(label) ? label : "(unnamed)";
         String llmContent = "Subagent task completed:\n"
             + "Label: " + labelText + "\n"
             + "Origin: " + currentChannel + ":" + currentChatId + "\n"
@@ -132,10 +134,6 @@ public class SubagentTool implements Tool, ContextualTool {
         if (tool instanceof MessageTool messageTool) {
             messageTool.setSendCallback(callback);
         }
-    }
-
-    private String asString(Object value) {
-        return value == null ? null : value.toString();
     }
 
     private String truncate(String text, int maxLen) {

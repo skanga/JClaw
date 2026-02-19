@@ -5,12 +5,11 @@ import com.jclaw.bus.OutboundMessage;
 import com.jclaw.channels.Channel;
 import com.jclaw.channels.ChannelManager;
 import com.jclaw.channels.TranscriberAwareChannel;
+import com.jclaw.cli.GatewayCommand;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
 import com.jclaw.voice.GroqTranscriber;
 import org.junit.jupiter.api.Test;
-
-import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -18,17 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 class MainVoiceTranscriberWiringTest {
 
     @Test
-    void testCreateGroqTranscriberReturnsNullWithoutApiKey() throws Exception {
+    void testCreateGroqTranscriberReturnsNullWithoutApiKey() {
         Config config = ConfigLoader.createDefault();
-        Method method = Main.class.getDeclaredMethod("createGroqTranscriber", Config.class);
-        method.setAccessible(true);
-
-        Object transcriber = method.invoke(null, config);
+        Object transcriber = GatewayCommand.createGroqTranscriber(config);
         assertNull(transcriber);
     }
 
     @Test
-    void testAttachVoiceTranscriberAttachesToSupportedChannels() throws Exception {
+    void testAttachVoiceTranscriberAttachesToSupportedChannels() {
         Config config = ConfigLoader.createDefault();
         MessageBus bus = new MessageBus();
         ChannelManager manager = new ChannelManager(config, bus);
@@ -43,9 +39,7 @@ class MainVoiceTranscriberWiringTest {
         manager.registerChannel("whatsapp", new StubPlainChannel("whatsapp"));
 
         GroqTranscriber transcriber = new GroqTranscriber("test-key");
-        Method method = Main.class.getDeclaredMethod("attachVoiceTranscriber", ChannelManager.class, GroqTranscriber.class);
-        method.setAccessible(true);
-        method.invoke(null, manager, transcriber);
+        GatewayCommand.attachVoiceTranscriber(manager, transcriber);
 
         assertSame(transcriber, telegram.transcriber);
         assertSame(transcriber, discord.transcriber);

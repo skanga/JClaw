@@ -2,13 +2,13 @@ package com.jclaw.providers.backends;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.providers.backends.http.HttpJsonClient;
 import com.jclaw.providers.unified.UnifiedProviderBackend;
 import com.jclaw.providers.unified.UnifiedProviderRequest;
 import com.jclaw.providers.unified.UnifiedProviderResponse;
 import com.jclaw.providers.unified.UnifiedToolCall;
 import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.util.JsonMappers;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,19 +16,30 @@ import java.util.List;
 import java.util.Map;
 
 public class CodexBackend implements UnifiedProviderBackend {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String DEFAULT_API_BASE = "https://chatgpt.com/backend-api/codex";
     private static final String DEFAULT_INSTRUCTIONS = "You are Codex, a coding assistant.";
 
     private final String apiBase;
     private final String apiKey;
     private final String accountId;
+    private final AuthTokenSource authTokenSource;
     private final HttpJsonClient httpJsonClient;
 
     public CodexBackend(String apiBase, String apiKey, String accountId, HttpJsonClient httpJsonClient) {
+        this(apiBase, apiKey, accountId, null, httpJsonClient);
+    }
+
+    public CodexBackend(
+        String apiBase,
+        String apiKey,
+        String accountId,
+        AuthTokenSource authTokenSource,
+        HttpJsonClient httpJsonClient
+    ) {
         this.apiBase = (apiBase == null || apiBase.isBlank()) ? DEFAULT_API_BASE : trimTrailingSlash(apiBase);
         this.apiKey = apiKey;
         this.accountId = accountId;
+        this.authTokenSource = authTokenSource;
         this.httpJsonClient = httpJsonClient == null ? new HttpJsonClient() : httpJsonClient;
     }
 
@@ -39,15 +50,30 @@ public class CodexBackend implements UnifiedProviderBackend {
 
         Map<String, Object> payload = buildPayload(request);
         Map<String, String> headers = new LinkedHashMap<>();
-        if (apiKey != null && !apiKey.isBlank()) {
-            headers.put("Authorization", "Bearer " + apiKey);
+
+        AuthToken token = resolveToken();
+        String effectiveToken = token.accessToken();
+        String effectiveAccountId = token.accountId();
+
+        if (effectiveToken != null && !effectiveToken.isBlank()) {
+            headers.put("Authorization", "Bearer " + effectiveToken);
         }
-        if (accountId != null && !accountId.isBlank()) {
-            headers.put("Chatgpt-Account-Id", accountId);
+        if (effectiveAccountId != null && !effectiveAccountId.isBlank()) {
+            headers.put("Chatgpt-Account-Id", effectiveAccountId);
         }
 
         JsonNode response = httpJsonClient.postJson(apiBase + "/responses", headers, payload, effectiveContext);
         return parseResponse(response);
+    }
+
+    private AuthToken resolveToken() throws Exception {
+        if (authTokenSource != null) {
+            AuthToken token = authTokenSource.resolve();
+            if (token != null) {
+                return token;
+            }
+        }
+        return new AuthToken(apiKey, accountId);
     }
 
     private Map<String, Object> buildPayload(UnifiedProviderRequest request) {
@@ -173,7 +199,7 @@ public class CodexBackend implements UnifiedProviderBackend {
             return Map.of();
         }
         try {
-            return MAPPER.readValue(argumentsRaw, new TypeReference<Map<String, Object>>() {});
+            return JsonMappers.json().readValue(argumentsRaw, new TypeReference<Map<String, Object>>() {});
         } catch (Exception ignored) {
             return Map.of("raw", argumentsRaw);
         }
@@ -189,7 +215,7 @@ public class CodexBackend implements UnifiedProviderBackend {
 
     private static String toJson(Map<String, Object> value) {
         try {
-            return MAPPER.writeValueAsString(value == null ? Map.of() : value);
+            return JsonMappers.json().writeValueAsString(value == null ? Map.of() : value);
         } catch (Exception ignored) {
             return "{}";
         }
@@ -202,4 +228,11 @@ public class CodexBackend implements UnifiedProviderBackend {
         }
         return value.substring(0, end);
     }
+
+    @FunctionalInterface
+    public interface AuthTokenSource {
+        AuthToken resolve() throws Exception;
+    }
+
+    public record AuthToken(String accessToken, String accountId) {}
 }

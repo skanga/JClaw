@@ -2,7 +2,7 @@ package com.jclaw.state;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.jclaw.util.JsonMappers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -10,7 +10,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -20,12 +23,11 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * Thread Safety:
  * - Uses ReadWriteLock for efficient concurrent reads
  * - Write lock for updates (exclusive)
- * - Read lock for queries (shared, multiple readers allowed)
+ * - Read lock for queries (multiple readers allowed)
  *
  * Atomicity:
  * - All saves use temp file + atomic rename pattern
- * - Prevents corruption on crashes
- * - Matches Go's picoclaw/pkg/state/state.go semantics
+ *  - Prevents corruption on crashes
  *
  * Migration:
  * - Automatically migrates from old location (workspace/state.json)
@@ -34,38 +36,47 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 public class StateManager {
     private static final Logger log = LoggerFactory.getLogger(StateManager.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-        .registerModule(new JavaTimeModule());
+    private static final ObjectMapper MAPPER = JsonMappers.jsonWithJavaTime();
+    private static final Map<Path, Object> STATE_FILE_LOCKS = new ConcurrentHashMap<>();
 
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
+    private final Object persistenceLock;
     private final Path stateFile;
     private State state;
 
     public StateManager(String workspace) {
         Path stateDir = Path.of(workspace, "state");
         this.stateFile = stateDir.resolve("state.json");
+        this.persistenceLock = STATE_FILE_LOCKS.computeIfAbsent(
+            stateFile.toAbsolutePath().normalize(),
+            ignored -> new Object()
+        );
         Path oldStateFile = Path.of(workspace, "state.json");  // Old location
 
-        try {
-            Files.createDirectories(stateDir);
-        } catch (IOException e) {
-            log.error("Failed to create state directory", e);
-        }
-
-        // Migration: Try new location first, fallback to old location
-        if (!Files.exists(stateFile) && Files.exists(oldStateFile)) {
-            // Migrate from old location
+        synchronized (persistenceLock) {
             try {
-                String json = Files.readString(oldStateFile);
-                this.state = MAPPER.readValue(json, State.class);
-                saveAtomic();  // Save to new location
-                log.info("Migrated state from {} to {}", oldStateFile, stateFile);
+                Files.createDirectories(stateDir);
             } catch (IOException e) {
-                log.warn("Failed to migrate state from old location, using empty state", e);
-                this.state = new State(null, null, Instant.now());
+                log.error("Failed to create state directory", e);
             }
-        } else {
-            this.state = load();
+
+            // Migration: Try new location first, fallback to old location
+            if (!Files.exists(stateFile) && Files.exists(oldStateFile)) {
+                // Migrate from old location
+                try {
+                    State migratedState;
+                    String json = Files.readString(oldStateFile);
+                    migratedState = MAPPER.readValue(json, State.class);
+                    this.state = migratedState;
+                    saveAtomic();
+                    log.info("Migrated state from {} to {}", oldStateFile, stateFile);
+                } catch (IOException e) {
+                    log.warn("Failed to migrate state from old location, using empty state", e);
+                    this.state = new State(null, null, Instant.now());
+                }
+            } else {
+                this.state = load();
+            }
         }
     }
 
@@ -79,8 +90,11 @@ public class StateManager {
     public void setLastChannel(String channel) throws IOException {
         lock.writeLock().lock();  // Exclusive write lock
         try {
-            state = new State(channel, state.lastChatId(), Instant.now());
-            saveAtomic();
+            synchronized (persistenceLock) {
+                State latest = load();
+                state = new State(channel, latest.lastChatId(), Instant.now());
+                saveAtomic();
+            }
             log.debug("Set last channel: {}", channel);
         } finally {
             lock.writeLock().unlock();
@@ -97,8 +111,11 @@ public class StateManager {
     public void setLastChatID(String chatId) throws IOException {
         lock.writeLock().lock();  // Exclusive write lock
         try {
-            state = new State(state.lastChannel(), chatId, Instant.now());
-            saveAtomic();
+            synchronized (persistenceLock) {
+                State latest = load();
+                state = new State(latest.lastChannel(), chatId, Instant.now());
+                saveAtomic();
+            }
             log.debug("Set last chat ID: {}", chatId);
         } finally {
             lock.writeLock().unlock();
@@ -151,6 +168,22 @@ public class StateManager {
     }
 
     /**
+     * Persist state explicitly. Useful during shutdown hooks.
+     *
+     * @throws IOException if state cannot be saved
+     */
+    public void flush() throws IOException {
+        lock.writeLock().lock();
+        try {
+            synchronized (persistenceLock) {
+                saveAtomic();
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
      * Load state from disk.
      * Returns empty state if file doesn't exist.
      *
@@ -185,20 +218,30 @@ public class StateManager {
      * @throws IOException if save fails
      */
     private void saveAtomic() throws IOException {
+        Path tempFile = Path.of(stateFile.toString() + ".tmp");
+        String json = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(state);
+
         try {
             // Ensure parent directory exists
             Files.createDirectories(stateFile.getParent());
 
             // Write to temp file
-            Path tempFile = Path.of(stateFile.toString() + ".tmp");
-            String json = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(state);
-            Files.writeString(tempFile, json);
+            Files.writeString(
+                tempFile,
+                json,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE
+            );
 
             // Atomic rename (ATOMIC_MOVE may not be supported on all filesystems)
             try {
-                Files.move(tempFile, stateFile,
-                          StandardCopyOption.REPLACE_EXISTING,
-                          StandardCopyOption.ATOMIC_MOVE);
+                Files.move(
+                    tempFile,
+                    stateFile,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                );
             } catch (IOException e) {
                 // Fallback to non-atomic move if ATOMIC_MOVE not supported
                 log.debug("ATOMIC_MOVE not supported, falling back to regular move");
@@ -206,10 +249,8 @@ public class StateManager {
             }
 
             log.debug("Saved state atomically to {}", stateFile);
-
         } catch (IOException e) {
             // Cleanup temp file on failure
-            Path tempFile = Path.of(stateFile.toString() + ".tmp");
             try {
                 Files.deleteIfExists(tempFile);
             } catch (IOException cleanupErr) {
@@ -217,7 +258,7 @@ public class StateManager {
             }
 
             log.error("Failed to save state atomically", e);
-            throw e;  // Propagate to caller
+            throw e;
         }
     }
 

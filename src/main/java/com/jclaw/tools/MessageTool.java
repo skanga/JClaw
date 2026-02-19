@@ -1,6 +1,8 @@
 package com.jclaw.tools;
 
 import java.util.Map;
+import static com.jclaw.util.TextUtils.asString;
+import static com.jclaw.util.TextUtils.hasText;
 
 /**
  * Send message to a target channel/chat.
@@ -95,13 +97,5 @@ public class MessageTool implements Tool, ContextualTool {
         } catch (Exception e) {
             return ToolResult.error("sending message: " + e.getMessage(), e);
         }
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
-    private static String asString(Object value) {
-        return value == null ? null : value.toString();
     }
 }

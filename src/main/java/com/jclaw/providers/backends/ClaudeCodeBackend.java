@@ -2,7 +2,6 @@ package com.jclaw.providers.backends;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.providers.backends.process.DefaultProcessRunner;
 import com.jclaw.providers.backends.process.ProcessRunner;
 import com.jclaw.providers.unified.UnifiedProviderBackend;
@@ -10,6 +9,7 @@ import com.jclaw.providers.unified.UnifiedProviderRequest;
 import com.jclaw.providers.unified.UnifiedProviderResponse;
 import com.jclaw.providers.unified.UnifiedToolCall;
 import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.util.JsonMappers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,19 +17,23 @@ import java.util.Map;
 import java.util.Objects;
 
 public class ClaudeCodeBackend implements UnifiedProviderBackend {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final String command;
     private final String workspace;
     private final ProcessRunner processRunner;
+    private final boolean allowDangerousPermissions;
 
     public ClaudeCodeBackend(String workspace) {
-        this("claude", workspace, new DefaultProcessRunner());
+        this("claude", workspace, false, new DefaultProcessRunner());
     }
 
-    public ClaudeCodeBackend(String command, String workspace, ProcessRunner processRunner) {
+    public ClaudeCodeBackend(String workspace, boolean allowDangerousPermissions) {
+        this("claude", workspace, allowDangerousPermissions, new DefaultProcessRunner());
+    }
+
+    public ClaudeCodeBackend(String command, String workspace, boolean allowDangerousPermissions, ProcessRunner processRunner) {
         this.command = command == null || command.isBlank() ? "claude" : command;
         this.workspace = workspace;
+        this.allowDangerousPermissions = allowDangerousPermissions;
         this.processRunner = Objects.requireNonNull(processRunner, "processRunner");
     }
 
@@ -45,7 +49,9 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
         args.add("-p");
         args.add("--output-format");
         args.add("json");
-        args.add("--dangerously-skip-permissions");
+        if (allowDangerousPermissions) {
+            args.add("--dangerously-skip-permissions");
+        }
         args.add("--no-chrome");
         if (!systemPrompt.isBlank()) {
             args.add("--system-prompt");
@@ -79,7 +85,7 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
     private UnifiedProviderResponse parseClaudeCliResponse(String output) throws Exception {
         JsonNode root;
         try {
-            root = MAPPER.readTree(output);
+            root = JsonMappers.json().readTree(output);
         } catch (Exception e) {
             throw new RuntimeException("failed to parse claude cli response: " + e.getMessage(), e);
         }
@@ -94,7 +100,7 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
         String finishReason = toolCalls.isEmpty() ? "stop" : "tool_calls";
         String content = toolCalls.isEmpty() ? resultText : stripToolCallsJson(resultText);
 
-        return new UnifiedProviderResponse(content.strip(), toolCalls, finishReason);
+        return new UnifiedProviderResponse(stripTrailingEscapedNewline(content), toolCalls, finishReason);
     }
 
     private String messagesToPrompt(List<UnifiedProviderRequest.RequestMessage> messages) {
@@ -166,7 +172,7 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
             }
             if (!tool.parameters().isEmpty()) {
                 builder.append("Parameters:\n```json\n");
-                builder.append(MAPPER.writeValueAsString(tool.parameters()));
+                builder.append(JsonMappers.json().writeValueAsString(tool.parameters()));
                 builder.append("\n```\n");
             }
             builder.append("\n");
@@ -191,7 +197,7 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
 
         String toolCallsJson = text.substring(start, end);
         try {
-            JsonNode wrapper = MAPPER.readTree(toolCallsJson);
+            JsonNode wrapper = JsonMappers.json().readTree(toolCallsJson);
             JsonNode calls = wrapper.path("tool_calls");
             if (!calls.isArray()) {
                 return List.of();
@@ -234,7 +240,27 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
             return text;
         }
 
-        return (text.substring(0, start) + text.substring(end)).strip();
+        return stripTrailingEscapedNewline(text.substring(0, start)) + text.substring(end);
+    }
+
+    private String stripTrailingEscapedNewline(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+
+        String result = value;
+        while (true) {
+            String stripped = result.stripTrailing();
+            if (!stripped.equals(result)) {
+                result = stripped;
+                continue;
+            }
+            if (result.endsWith("\\n")) {
+                result = result.substring(0, result.length() - 2);
+                continue;
+            }
+            return result;
+        }
     }
 
     private Map<String, Object> parseArguments(String rawArguments) {
@@ -243,16 +269,40 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
         }
 
         try {
-            return MAPPER.readValue(rawArguments, new TypeReference<Map<String, Object>>() {});
+            return JsonMappers.json().readValue(rawArguments, new TypeReference<Map<String, Object>>() {});
         } catch (Exception ignored) {
             return Map.of("_raw", rawArguments);
         }
     }
 
     private int findMatchingBrace(String text, int startPos) {
+        if (startPos < 0 || startPos >= text.length() || text.charAt(startPos) != '{') {
+            return -1;
+        }
+
         int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
         for (int i = startPos; i < text.length(); i++) {
             char c = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                    continue;
+                }
+                if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+
+            if (c == '"') {
+                inString = true;
+                continue;
+            }
+
             if (c == '{') {
                 depth++;
             } else if (c == '}') {
@@ -262,6 +312,6 @@ public class ClaudeCodeBackend implements UnifiedProviderBackend {
                 }
             }
         }
-        return startPos;
+        return -1;
     }
 }
