@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SubagentToolTest {
 
     @Test
-    void testSubagentToolRequiresTask() {
+    void subagentToolRequiresTask() {
         SubagentTool tool = new SubagentTool((messages, toolList) -> new LLMProvider.LLMResponse("unused", List.of(), "end_turn"), new ToolRegistry());
         ToolResult result = tool.execute(Map.of());
 
@@ -24,7 +24,7 @@ class SubagentToolTest {
     }
 
     @Test
-    void testSubagentToolRequiresProviderAndTools() {
+    void subagentToolRequiresProviderAndTools() {
         SubagentTool noProvider = new SubagentTool(null, new ToolRegistry());
         ToolResult noProviderResult = noProvider.execute(Map.of("task", "run"));
         assertTrue(noProviderResult.isError());
@@ -38,7 +38,7 @@ class SubagentToolTest {
     }
 
     @Test
-    void testSubagentToolExecutionUsesMessageToolContext() {
+    void subagentToolExecutionUsesMessageToolContext() {
         ToolRegistry tools = new ToolRegistry();
         MessageTool messageTool = new MessageTool();
         tools.register(messageTool);
@@ -77,7 +77,7 @@ class SubagentToolTest {
     }
 
     @Test
-    void testSubagentToolExecutionFallsBackToDefaultContextForMessageDelivery() {
+    void subagentToolExecutionFallsBackToDefaultContextForMessageDelivery() {
         ToolRegistry tools = new ToolRegistry();
         MessageTool messageTool = new MessageTool();
         AtomicReference<String> calledChannel = new AtomicReference<>();
@@ -112,7 +112,7 @@ class SubagentToolTest {
     }
 
     @Test
-    void testSubagentToolTruncatesLongProviderOutputInUserView() {
+    void subagentToolTruncatesLongProviderOutputInUserView() {
         ToolRegistry tools = new ToolRegistry();
         String longContent = "x".repeat(620);
         AtomicInteger calls = new AtomicInteger();
@@ -133,7 +133,7 @@ class SubagentToolTest {
     }
 
     @Test
-    void testExecuteWithTimeoutContextForwardsCancelledContext() {
+    void executeWithTimeoutContextForwardsCancelledContext() {
         ToolRegistry tools = new ToolRegistry();
         MessageTool messageTool = new MessageTool();
         tools.register(messageTool);

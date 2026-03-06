@@ -8,6 +8,7 @@ import com.jclaw.bus.OutboundMessage;
 import com.jclaw.channels.Channel;
 import com.jclaw.channels.ChannelManager;
 import com.jclaw.channels.TranscriberAwareChannel;
+import com.jclaw.channels.InboundQueuePolicy;
 import com.jclaw.config.Config;
 import com.jclaw.cron.CronJob;
 import com.jclaw.cron.CronService;
@@ -19,17 +20,29 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.state.StateManager;
 import com.jclaw.tools.ExecTool;
 import com.jclaw.tools.ToolResult;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.util.TextUtils;
 import com.jclaw.voice.GroqTranscriber;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GatewayCommand {
+    private static final Logger log = LoggerFactory.getLogger(GatewayCommand.class);
 
     private GatewayCommand() {}
 
@@ -50,23 +63,40 @@ public final class GatewayCommand {
 
         try {
             Config config = CliUtils.loadConfigOrThrow();
+            if (options.allowInsecureHttp()) {
+                Config.GatewayConfig gw = config.gateway();
+                gw = new Config.GatewayConfig(
+                    gw.host(),
+                    gw.port(),
+                    gw.auth(),
+                    gw.rateLimit(),
+                    gw.tls(),
+                    gw.maxWebSocketConnections(),
+                    true,
+                    gw.trustProxy(),
+                    gw.trustedHops(),
+                    gw.bus()
+                );
+                config = config.withGateway(gw);
+            }
             LLMProvider provider = ProviderFactory.create(config);
             lifecycleCoordinator.register(ProviderFactory::shutdownExecutors);
 
             ExecutionContext lifecycleContext = ExecutionContext.cancellable();
-            MessageBus bus = new MessageBus();
+            MessageBus bus = createMessageBus(config);
             AgentLoop agent = new AgentLoop(config.workspacePath(), config, provider);
             lifecycleCoordinator.register(agent::shutdown);
+            // Push agent responses from tools and async callbacks back through one outbound channel.
             agent.setMessageSendCallback((channel, chatId, content) ->
-                bus.publishOutboundOrThrow(new OutboundMessage(channel, chatId, content, null))
+                bus.publishOutboundOrThrow(new OutboundMessage(channel, chatId, content, null, null))
             );
 
             StateManager state = new StateManager(config.workspacePath());
             lifecycleCoordinator.register(() -> {
                 try {
                     state.flush();
-                } catch (Exception ignored) {
-                    System.err.println("Failed to flush state");
+                } catch (Exception e) {
+                    log.warn("Failed to flush state", e);
                 }
             });
 
@@ -86,7 +116,13 @@ public final class GatewayCommand {
             lifecycleCoordinator.register(heartbeat::stop);
 
             BusLoopHandle inboundLoop = startInboundLoop(agent, bus, state, running, lifecycleContext, gateway);
-            BusLoopHandle outboundLoop = startOutboundLoop(gateway, channels, bus, running);
+            BusLoopHandle outboundLoop = startOutboundLoop(
+                gateway,
+                channels,
+                bus,
+                running,
+                Path.of(config.workspacePath(), ".jclaw", "dead-letter-outbound.jsonl")
+            );
             lifecycleCoordinator.register(() -> awaitLoopTermination(inboundLoop, outboundLoop));
             lifecycleCoordinator.register(bus::close);
             lifecycleCoordinator.register(() -> {
@@ -105,6 +141,7 @@ public final class GatewayCommand {
             System.out.println("[ok] Gateway started on " + config.gateway().host() + ":" + config.gateway().port());
 
             channels.startAll(lifecycleContext);
+            // Preserve startup order: gateway first then channels to ensure message sink is ready before ingress handlers appear.
             int runningChannels = channels.getRunningCount();
             if (runningChannels > 0) {
                 System.out.println("[ok] Channels started (" + runningChannels + " running)");
@@ -143,7 +180,7 @@ public final class GatewayCommand {
                 lifecycleCoordinator.shutdown();
                 System.out.println("[ok] All services stopped");
             } catch (Exception shutdownFailure) {
-                System.err.println("Shutdown failed: " + shutdownFailure.getMessage());
+                log.error("Gateway shutdown failed", shutdownFailure);
             }
         }
     }
@@ -162,11 +199,11 @@ public final class GatewayCommand {
         }
         try {
             if (!loop.stopped().await(2, TimeUnit.SECONDS)) {
-                System.err.println("[gateway] timed out waiting for " + label + " loop shutdown");
+                log.warn("[gateway] timed out waiting for {} loop shutdown", label);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("[gateway] interrupted while waiting for " + label + " loop shutdown");
+            log.warn("[gateway] interrupted while waiting for {} loop shutdown", label);
         }
     }
 
@@ -187,12 +224,15 @@ public final class GatewayCommand {
                     if (in == null || in.channel() == null || in.chatId() == null) {
                         continue;
                     }
+                    if (in.requestId() != null) {
+                        MDC.put("requestId", in.requestId());
+                    }
                     if (in.content() == null || in.content().isBlank()) {
                         continue;
                     }
 
                     if ("system".equals(in.channel())) {
-                        System.err.println("[agent] System message from " + in.chatId() + " (len=" + in.content().length() + ") - acknowledged");
+                        log.debug("[agent] System message from {} (len={}) - acknowledged", in.chatId(), in.content().length());
                         continue;
                     }
 
@@ -203,10 +243,11 @@ public final class GatewayCommand {
 
                     if (shouldRecordLastChannel(in.channel())) {
                         try {
+                            // Track last active channel/chat for heartbeat and contextual follow-up continuity.
                             state.setLastChannel(in.channel());
                             state.setLastChatID(in.chatId());
                         } catch (Exception e) {
-                            System.err.println("Failed to save state: " + e.getMessage());
+                            log.warn("Failed to save state", e);
                         }
                     }
 
@@ -220,15 +261,12 @@ public final class GatewayCommand {
 
                     if (response != null && !response.isBlank()) {
                         try {
-                            bus.publishOutboundOrThrow(new OutboundMessage(in.channel(), in.chatId(), response, null));
+                            bus.publishOutboundOrThrow(new OutboundMessage(in.channel(), in.chatId(), response, null, in.requestId()));
                         } catch (MessagePublishException e) {
                             if (gateway != null && "websocket".equals(in.channel())) {
-                                gateway.sendToSession(in.chatId(), "JClaw is currently busy. Please retry your message.");
+                                gateway.sendToSession(in.chatId(), InboundQueuePolicy.BUSY_MESSAGE);
                             } else {
-                                System.err.println(
-                                    "Outbound queue full for response to "
-                                        + in.channel() + "/" + in.chatId()
-                                );
+                                log.warn("Outbound queue full for response to {}/{}", in.channel(), in.chatId());
                             }
                         }
                     }
@@ -236,7 +274,9 @@ public final class GatewayCommand {
                     Thread.currentThread().interrupt();
                     break;
                 } catch (Exception e) {
-                    System.err.println("Gateway message loop error: " + e.getMessage());
+                    log.error("Gateway message loop error", e);
+                } finally {
+                    MDC.remove("requestId");
                 }
             }
             } finally {
@@ -252,62 +292,158 @@ public final class GatewayCommand {
         GatewayService gateway,
         ChannelManager channels,
         MessageBus bus,
-        AtomicBoolean running
+        AtomicBoolean running,
+        Path deadLetterPath
     ) {
         CountDownLatch stopped = new CountDownLatch(1);
         Thread loop = new Thread(() -> {
             try {
-            while (running.get() && !bus.isClosed()) {
-                try {
-                    OutboundMessage out = bus.subscribeOutbound(1, TimeUnit.SECONDS);
-                    if (out == null) {
-                        continue;
-                    }
-
-                    if ("websocket".equals(out.channel())) {
-                        gateway.sendToSession(out.chatId(), out.content());
-                        continue;
-                    }
-                    if ("http".equals(out.channel())) {
-                        continue;
-                    }
-                    if ("cli".equals(out.channel())) {
-                        continue;
-                    }
-
+                while (running.get() && !bus.isClosed()) {
                     try {
-                        channels.dispatchOutboundOrThrow(out);
-                    } catch (IllegalStateException e) {
-                        System.err.println(
-                            "Failed to dispatch outbound message to "
-                                + out.channel() + "/" + out.chatId() + ": " + e.getMessage()
-                        );
-                    }
+                        OutboundMessage out = bus.subscribeOutbound(5, TimeUnit.MILLISECONDS);
+                        if (out == null) {
+                            continue;
+                        }
+                        if (out.requestId() != null) {
+                            MDC.put("requestId", out.requestId());
+                        }
 
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                } catch (Exception e) {
-                    System.err.println("Gateway outbound loop error: " + e.getMessage());
+                        String channel = out.channel() == null ? "" : out.channel().trim().toLowerCase(Locale.ROOT);
+                        if (channel.isBlank()) {
+                            continue;
+                        }
+                        // Route websocket/http/cli specially to avoid channel dispatch recursion.
+                        if ("websocket".equals(channel)) {
+                            gateway.sendToSession(out.chatId(), out.content());
+                            continue;
+                        }
+                        if ("http".equals(channel)) {
+                            continue;
+                        }
+                        if ("cli".equals(channel)) {
+                            continue;
+                        }
+                        dispatchOutboundWithRetry(out, channels, deadLetterPath);
+
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    } catch (Exception e) {
+                        log.error("Gateway outbound loop error", e);
+                    } finally {
+                        MDC.remove("requestId");
+                    }
                 }
-            }
             } finally {
                 stopped.countDown();
             }
         }, "jclaw-gateway-outbound");
+        loop.setPriority(Thread.MAX_PRIORITY);
         loop.setDaemon(true);
         loop.start();
         return new BusLoopHandle(loop, stopped);
     }
 
-    static CronService createGatewayCronService(
+    // Backward-compatible wrapper used in tests
+    private static BusLoopHandle startOutboundLoop(
+        GatewayService gateway,
+        ChannelManager channels,
+        MessageBus bus,
+        AtomicBoolean running
+    ) {
+        Path deadLetterPath = Path.of(
+            Config.createDefault().workspacePath(),
+            ".jclaw",
+            "dead-letter-outbound.jsonl"
+        );
+        return startOutboundLoop(gateway, channels, bus, running, deadLetterPath);
+    }
+
+    private static void dispatchOutboundWithRetry(OutboundMessage out, ChannelManager channels, Path deadLetterPath) {
+        IllegalStateException lastFailure = null;
+        int attempts = 0;
+        for (; attempts < 3; attempts++) {
+            try {
+                channels.dispatchOutboundOrThrow(out);
+                return;
+            } catch (IllegalStateException e) {
+                lastFailure = e;
+                if (attempts >= 2 || Thread.currentThread().isInterrupted()) {
+                    break;
+                }
+                long backoffMs = 50L * (1L << attempts);
+                log.warn(
+                    "Failed to dispatch outbound message to {}/{} (attempt {}/3): {}",
+                    out.channel(),
+                    out.chatId(),
+                    attempts + 1,
+                    e.getMessage()
+                );
+                try {
+                    Thread.sleep(backoffMs);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+
+        log.warn(
+            "Giving up dispatch for {}/{} after {} attempts; persisting to dead-letter",
+            out.channel(),
+            out.chatId(),
+            attempts + 1
+        );
+        persistOutboundDeadLetter(out, deadLetterPath, attempts + 1, lastFailure);
+    }
+
+    private static void persistOutboundDeadLetter(
+        OutboundMessage out,
+        Path deadLetterPath,
+        int attempts,
+        Throwable failure
+    ) {
+        if (deadLetterPath == null) {
+            return;
+        }
+        try {
+            if (deadLetterPath.getParent() != null) {
+                Files.createDirectories(deadLetterPath.getParent());
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("failedAt", Instant.now().toString());
+            payload.put("attempts", attempts);
+        payload.put("channel", out.channel());
+        payload.put("chatId", out.chatId());
+        payload.put("content", out.content());
+        payload.put("metadata", out.metadata());
+        payload.put("requestId", out.requestId());
+        if (failure != null) {
+            payload.put("errorType", failure.getClass().getName());
+            payload.put("errorMessage", String.valueOf(failure.getMessage()));
+        }
+            String line = OUTBOUND_DEAD_LETTER_MAPPER.writeValueAsString(payload);
+            Files.writeString(
+                deadLetterPath,
+                line + System.lineSeparator(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND
+            );
+        } catch (IOException e) {
+            log.warn("Failed to persist outbound dead-letter for {}/{}", out.channel(), out.chatId(), e);
+        }
+    }
+
+    private static final ObjectMapper OUTBOUND_DEAD_LETTER_MAPPER = JsonMappers.json();
+
+    public static CronService createGatewayCronService(
             AgentLoop agent,
             MessageBus bus,
             StateManager state,
             Config config
     ) {
         Path storePath = Path.of(config.workspacePath(), "cron", "jobs.json");
-        ExecTool execTool = new ExecTool(config.workspacePath(), false);
+        ExecTool execTool = new ExecTool(config.workspacePath(), true);
         return new CronService(storePath.toString(), job ->
             CronCommand.executeCronJob(agent, bus, state, execTool, job)
         );
@@ -383,4 +519,21 @@ public final class GatewayCommand {
             System.out.println("Groq transcription attached to " + name + " channel");
         }
     }
+
+    static MessageBus createMessageBus(Config config) {
+        Config.GatewayBus busConfig = config.gateway() == null ? null : config.gateway().bus();
+        Integer inbound = busConfig == null ? null : busConfig.inboundCapacity();
+        Integer outbound = busConfig == null ? null : busConfig.outboundCapacity();
+        if (inbound != null && outbound != null) {
+            return new MessageBus(inbound, outbound);
+        }
+        if (inbound != null) {
+            return new MessageBus(inbound, MessageBus.DEFAULT_QUEUE_CAPACITY);
+        }
+        if (outbound != null) {
+            return new MessageBus(MessageBus.DEFAULT_QUEUE_CAPACITY, outbound);
+        }
+        return new MessageBus();
+    }
+
 }

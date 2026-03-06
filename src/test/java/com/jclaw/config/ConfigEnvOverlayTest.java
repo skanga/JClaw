@@ -79,7 +79,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testApplyNoOpWhenInputsAreMissing() {
+    void applyNoOpWhenInputsAreMissing() {
         assertDoesNotThrow(
             () -> ConfigEnvOverlay.apply(null, MAPPER, Map.of("JCLAW_HEARTBEAT_ENABLED", "true"))
         );
@@ -91,7 +91,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testApplyAppliesTelegramMediumProxyAlias() throws Exception {
+    void applyAppliesTelegramMediumProxyAlias() throws Exception {
         ObjectNode root = MAPPER.createObjectNode();
         Map<String, String> environment = Map.of("JCLAW_CHANNELS_TELEGRAM_MEDIUM_PROXY", "http://127.0.0.1:8080");
 
@@ -101,7 +101,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testApplyPrefersStandardTelegramProxyOverMediumAlias() throws Exception {
+    void applyPrefersStandardTelegramProxyOverMediumAlias() throws Exception {
         ObjectNode root = MAPPER.createObjectNode();
         Map<String, String> environment = Map.of(
             "JCLAW_CHANNELS_TELEGRAM_MEDIUM_PROXY",
@@ -116,7 +116,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testApplyAppliesTemperatureAndStringListValues() throws Exception {
+    void applyAppliesTemperatureAndStringListValues() throws Exception {
         ObjectNode root = MAPPER.createObjectNode();
         Map<String, String> environment = Map.of(
             "JCLAW_AGENTS_DEFAULTS_TEMPERATURE", "0.75",
@@ -140,7 +140,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testParseBooleanHandlesAllExpectedPaths() throws Exception {
+    void parseBooleanHandlesAllExpectedPaths() throws Exception {
         Method parseBoolean = parseBoolean();
 
         assertEquals(true, parseBoolean.invoke(null, envValue("JCLAW_HEARTBEAT_ENABLED", "TrUe")));
@@ -151,7 +151,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testParseIntegerAndDoubleHandleWhitespaceAndErrors() throws Exception {
+    void parseIntegerAndDoubleHandleWhitespaceAndErrors() throws Exception {
         Method parseInteger = parseInteger();
         Method parseDouble = parseDouble();
 
@@ -163,7 +163,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testParseStringListSupportsBlankAndJsonArrayFormats() throws Exception {
+    void parseStringListSupportsBlankAndJsonArrayFormats() throws Exception {
         Method parseStringList = parseStringList();
 
         ArrayNode nullValue = (ArrayNode) parseStringList.invoke(null, MAPPER, envValue("CHANNELS_TELEGRAM_ALLOW_FROM", null));
@@ -195,7 +195,7 @@ class ConfigEnvOverlayTest {
     }
 
     @Test
-    void testLookupIgnoreCaseHandlesDirectAndLoopPaths() throws Exception {
+    void lookupIgnoreCaseHandlesDirectAndLoopPaths() throws Exception {
         var lookup = ConfigEnvOverlay.class.getDeclaredMethod("lookupIgnoreCase", Map.class, String.class);
         lookup.setAccessible(true);
 

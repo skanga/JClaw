@@ -182,7 +182,8 @@ public class SkillsLoader {
 
         // Try JSON first
         try {
-            Map<String, String> json = MAPPER.readValue(frontmatter, new TypeReference<Map<String, String>>() {});
+            Map<String, String> json = MAPPER.readValue(frontmatter, new TypeReference<>() {
+            });
             return new SkillMetadata(
                 json.getOrDefault("name", defaultName),
                 json.getOrDefault("description", "")

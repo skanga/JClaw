@@ -1,5 +1,6 @@
 package com.jclaw.skills;
 
+import com.jclaw.util.OkHttpClients;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -8,7 +9,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -43,7 +43,7 @@ class SkillInstallerTest {
             SkillInstaller installer = new SkillInstaller(
                 workspace,
                 builtin,
-                HttpClient.newHttpClient(),
+                OkHttpClients.shared(),
                 "http://localhost:" + port + "/raw",
                 "http://localhost:" + port + "/skills.json"
             );
@@ -68,7 +68,7 @@ class SkillInstallerTest {
         SkillInstaller installer = new SkillInstaller(
             workspace,
             builtin,
-            HttpClient.newHttpClient(),
+            OkHttpClients.shared(),
             "http://localhost:1/raw",
             "http://localhost:1/skills.json"
         );
@@ -91,7 +91,7 @@ class SkillInstallerTest {
         SkillInstaller installer = new SkillInstaller(
             workspace,
             builtin,
-            HttpClient.newHttpClient(),
+            OkHttpClients.shared(),
             "http://localhost:1/raw",
             "http://localhost:1/skills.json"
         );
@@ -152,7 +152,7 @@ class SkillInstallerTest {
             SkillInstaller installer = new SkillInstaller(
                 workspace,
                 builtin,
-                HttpClient.newHttpClient(),
+                OkHttpClients.shared(),
                 "http://localhost:" + port + "/raw",
                 "http://localhost:" + port + "/skills.json"
             );

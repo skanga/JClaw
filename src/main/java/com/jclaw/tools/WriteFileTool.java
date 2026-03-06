@@ -5,6 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
+import static com.jclaw.util.TextUtils.hasText;
+import static com.jclaw.util.TextUtils.resolvePathInWorkspace;
+import static com.jclaw.util.TextUtils.stringArg;
+
 public class WriteFileTool implements Tool {
     private final Path workspace;
     private final boolean restrictToWorkspace;
@@ -46,7 +50,7 @@ public class WriteFileTool implements Tool {
     public ToolResult execute(Map<String, Object> args) {
         try {
             String pathStr = stringArg(args, "path");
-            if (pathStr == null || pathStr.isBlank()) {
+            if (!hasText(pathStr)) {
                 return ToolResult.error("path is required and must be a string");
             }
 
@@ -55,11 +59,7 @@ public class WriteFileTool implements Tool {
                 return ToolResult.error("content is required and must be a string");
             }
 
-            Path targetPath = resolvePath(pathStr);
-
-            if (restrictToWorkspace && !targetPath.startsWith(workspace)) {
-                return ToolResult.error("Path is outside working directory");
-            }
+            Path targetPath = resolvePathInWorkspace(pathStr, workspace, restrictToWorkspace);
 
             Files.createDirectories(targetPath.getParent());
             Files.writeString(targetPath, content);
@@ -68,21 +68,5 @@ public class WriteFileTool implements Tool {
         } catch (Exception e) {
             return ToolResult.error("Failed to write file: " + e.getMessage());
         }
-    }
-
-    private Path resolvePath(String pathStr) {
-        Path path = Path.of(pathStr);
-        if (path.isAbsolute()) {
-            throw new IllegalArgumentException("absolute paths are not allowed");
-        }
-        return workspace.resolve(path).toAbsolutePath().normalize();
-    }
-
-    private static String stringArg(Map<String, Object> args, String key) {
-        if (args == null) {
-            return null;
-        }
-        Object value = args.get(key);
-        return value instanceof String ? (String) value : null;
     }
 }

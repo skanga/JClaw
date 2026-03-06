@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WebSearchToolTest {
     @Test
-    void testWebSearchToolCreation() {
+    void webSearchToolCreation() {
         // Mock provider for testing
         SearchProvider mockProvider = (query, count) -> "Mock result for: " + query;
 
@@ -16,7 +16,7 @@ class WebSearchToolTest {
     }
 
     @Test
-    void testWebSearchToolExecution() {
+    void webSearchToolExecution() {
         SearchProvider mockProvider = (query, count) -> "Results for: test query";
         WebSearchTool tool = new WebSearchTool(mockProvider, 5);
 
@@ -28,7 +28,7 @@ class WebSearchToolTest {
     }
 
     @Test
-    void testWebSearchWithCount() {
+    void webSearchWithCount() {
         SearchProvider mockProvider = (query, count) -> "Results: " + count + " items";
         WebSearchTool tool = new WebSearchTool(mockProvider, 5);
 

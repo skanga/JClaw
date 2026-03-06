@@ -10,17 +10,19 @@ import java.lang.reflect.Field;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OpenAICompatibleProviderParameterParityTest {
 
     @Test
-    void testKimiK2ForcesTemperatureToOne() throws Exception {
+    void kimiK2ForcesTemperatureToOne() throws Exception {
         OpenAiChatRequestParameters parameters = parametersFor("moonshot/kimi-k2.5", 1024, 0.2);
         assertEquals(1.0, parameters.temperature(), 0.00001);
     }
 
     @Test
-    void testGlmAndO1UseMaxCompletionTokens() throws Exception {
+    void glmAndO1UseMaxCompletionTokens() throws Exception {
         OpenAiChatRequestParameters glm = parametersFor("glm-4.7", 2048, 0.7);
         assertEquals(2048, glm.maxCompletionTokens());
         assertNull(glm.maxOutputTokens());
@@ -31,11 +33,27 @@ class OpenAICompatibleProviderParameterParityTest {
     }
 
     @Test
-    void testRegularModelsStillUseMaxTokensAndConfiguredTemperature() throws Exception {
+    void regularModelsStillUseMaxTokensAndConfiguredTemperature() throws Exception {
         OpenAiChatRequestParameters parameters = parametersFor("gpt-4o-mini", 4096, 0.3);
         assertEquals(4096, parameters.maxOutputTokens());
         assertNull(parameters.maxCompletionTokens());
         assertEquals(0.3, parameters.temperature(), 0.00001);
+    }
+
+    @Test
+    void missingApiKeyFailsFast() {
+        IllegalArgumentException error = assertThrows(
+            IllegalArgumentException.class,
+            () -> new OpenAICompatibleProvider(
+                "openai",
+                null,
+                "https://api.openai.com/v1",
+                "gpt-4o-mini",
+                4096,
+                0.3
+            )
+        );
+        assertTrue(error.getMessage().contains("Missing API key for provider 'openai'"));
     }
 
     private static OpenAiChatRequestParameters parametersFor(

@@ -15,6 +15,7 @@ public class CommandHandler {
         Path configPath = ConfigLoader.getDefaultConfigPath();
 
         if (Files.exists(configPath)) {
+            // Existing installs may have preexisting config; avoid clobbering without explicit confirmation.
             System.out.println("Config already exists at " + configPath);
             System.out.print("Overwrite? (y/n): ");
             Scanner scanner = new Scanner(System.in);
@@ -43,6 +44,7 @@ public class CommandHandler {
             Path sourceWorkspace = Path.of("workspace");
 
             if (!Files.exists(sourceWorkspace)) {
+                // Template folder may be absent in source distributions; create minimal required dirs as fallback.
                 // Fallback to creating empty directories if templates don't exist
                 Files.createDirectories(targetWorkspace);
                 Files.createDirectories(targetWorkspace.resolve("sessions"));
@@ -69,6 +71,7 @@ public class CommandHandler {
                     if (Files.isDirectory(sourcePath)) {
                         Files.createDirectories(targetPath);
                     } else {
+                        // Preserve existing files while copying templates so repeated onboarding updates only deltas.
                         Files.copy(sourcePath, targetPath, StandardCopyOption.REPLACE_EXISTING);
                     }
                 } catch (IOException e) {

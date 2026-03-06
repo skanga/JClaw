@@ -16,11 +16,15 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -28,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class HeartbeatServiceTest {
     @Test
-    void testHeartbeatServiceCreation(@TempDir Path tempDir) {
+    void heartbeatServiceCreation(@TempDir Path tempDir) {
         HeartbeatService service = new HeartbeatService(
             tempDir.toString(),
             5,
@@ -39,7 +43,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatServiceStartStop(@TempDir Path tempDir) throws Exception {
+    void heartbeatServiceStartStop(@TempDir Path tempDir) throws Exception {
         HeartbeatService service = new HeartbeatService(
             tempDir.toString(),
             5,
@@ -55,7 +59,58 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatExecution(@TempDir Path tempDir) throws Exception {
+    void heartbeatStartAndStopRaceLeavesServiceStopped(@TempDir Path tempDir) throws Exception {
+        Path heartbeatFile = tempDir.resolve("HEARTBEAT.md");
+        Files.writeString(heartbeatFile, "Check system status");
+
+        HeartbeatService service = new HeartbeatService(
+            tempDir.toString(),
+            5,
+            true,
+            (prompt, channel, chatId) -> ToolResult.silent("HEARTBEAT_OK")
+        );
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 200; i++) {
+                CountDownLatch startGate = new CountDownLatch(1);
+                var startFuture = executor.submit(() -> {
+                    try {
+                        startGate.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    }
+                    service.start();
+                    return null;
+                });
+                var stopFuture = executor.submit(() -> {
+                    try {
+                        startGate.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    }
+                    service.stop();
+                    return null;
+                });
+
+                startGate.countDown();
+                startFuture.get(1, TimeUnit.SECONDS);
+                stopFuture.get(1, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+        }
+
+        service.stop();
+        assertFalse(service.isRunning());
+        assertNoSchedulerRetained(service);
+    }
+
+    @Test
+    void heartbeatExecution(@TempDir Path tempDir) throws Exception {
         // Create HEARTBEAT.md
         Path heartbeatFile = tempDir.resolve("HEARTBEAT.md");
         Files.writeString(heartbeatFile, "Check system status");
@@ -77,7 +132,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testExecuteHeartbeatNoOpWhenStopped(@TempDir Path tempDir) throws Exception {
+    void executeHeartbeatNoOpWhenStopped(@TempDir Path tempDir) throws Exception {
         Path heartbeatFile = tempDir.resolve("HEARTBEAT.md");
         Files.writeString(heartbeatFile, "Check system status");
 
@@ -99,7 +154,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatDisabled(@TempDir Path tempDir) {
+    void heartbeatDisabled(@TempDir Path tempDir) {
         HeartbeatService service = new HeartbeatService(
             tempDir.toString(),
             5,
@@ -112,7 +167,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatAsyncResultDoesNotPublish(@TempDir Path tempDir) throws Exception {
+    void heartbeatAsyncResultDoesNotPublish(@TempDir Path tempDir) throws Exception {
         Path heartbeatFile = tempDir.resolve("HEARTBEAT.md");
         Files.writeString(heartbeatFile, "Check background tasks");
 
@@ -137,7 +192,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testGatewayHeartbeatResponseHeartBeatOkIsSilent(@TempDir Path tempDir) throws Exception {
+    void gatewayHeartbeatResponseHeartBeatOkIsSilent(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check alerts");
 
         LLMProvider provider = (messages, tools) ->
@@ -166,7 +221,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testGatewayHeartbeatResponseWhitespaceIsSilent(@TempDir Path tempDir) throws Exception {
+    void gatewayHeartbeatResponseWhitespaceIsSilent(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check alerts");
 
         LLMProvider provider = (messages, tools) ->
@@ -195,7 +250,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testGatewayHeartbeatResponseNullIsSilent(@TempDir Path tempDir) throws Exception {
+    void gatewayHeartbeatResponseNullIsSilent(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check alerts");
 
         LLMProvider provider = (messages, tools) ->
@@ -224,7 +279,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testGatewayHeartbeatResponseNonOkTextIsDelivered(@TempDir Path tempDir) throws Exception {
+    void gatewayHeartbeatResponseNonOkTextIsDelivered(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check alerts");
 
         LLMProvider provider = (messages, tools) ->
@@ -257,7 +312,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatExecutionCreatesDefaultTemplateWhenFileMissing(@TempDir Path tempDir) throws Exception {
+    void heartbeatExecutionCreatesDefaultTemplateWhenFileMissing(@TempDir Path tempDir) throws Exception {
         Path heartbeatPath = tempDir.resolve("HEARTBEAT.md");
         assertFalse(Files.exists(heartbeatPath));
 
@@ -275,7 +330,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatExecutionErrorResultDoesNotPublish(@TempDir Path tempDir) throws Exception {
+    void heartbeatExecutionErrorResultDoesNotPublish(@TempDir Path tempDir) throws Exception {
         Path heartbeatPath = tempDir.resolve("HEARTBEAT.md");
         assertDoesNotThrow(() -> Files.writeString(heartbeatPath, "Check alerts"));
 
@@ -299,7 +354,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatExecutionSkipsDeliveryWhenOutboundQueueIsFull(@TempDir Path tempDir) throws Exception {
+    void heartbeatExecutionSkipsDeliveryWhenOutboundQueueIsFull(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check status");
 
         MessageBus bus = new MessageBus(1);
@@ -331,7 +386,7 @@ class HeartbeatServiceTest {
     }
 
     @Test
-    void testHeartbeatHandlerUsesNoHistoryPath(@TempDir Path tempDir) throws Exception {
+    void heartbeatHandlerUsesNoHistoryPath(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("HEARTBEAT.md"), "Check alerts");
 
         List<List<Message>> providerCalls = Collections.synchronizedList(new ArrayList<>());
@@ -397,6 +452,18 @@ class HeartbeatServiceTest {
             System.setOut(originalOut);
             System.setErr(originalErr);
             mutedOutput.close();
+        }
+    }
+
+    private static void assertNoSchedulerRetained(HeartbeatService service) {
+        try {
+            Field schedulerField = HeartbeatService.class.getDeclaredField("scheduler");
+            schedulerField.setAccessible(true);
+            assertNull(schedulerField.get(service));
+        } catch (NoSuchFieldException e) {
+            throw new AssertionError("Unable to access HeartbeatService.scheduler field", e);
+        } catch (IllegalAccessException e) {
+            throw new AssertionError("Unable to read HeartbeatService.scheduler field", e);
         }
     }
 

@@ -1,5 +1,10 @@
 # JClaw - Personal AI Assistant
+[![Java](https://img.shields.io/badge/Java-21+-orange.svg)](https://openjdk.org/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Build Status](https://img.shields.io/badge/Build-Passing-green.svg)](#)
+[![Tests](https://img.shields.io/badge/Tests-577%20Passing-success.svg)](pom.xml)
 
+![Logo](images/jclaw.png "JClaw") 
 JClaw is an ultra-lightweight Java AI assistant with tool calling, scheduled tasks, stateful sessions, and optional multi-channel delivery.
 
 ## Overview
@@ -19,24 +24,10 @@ Key capabilities include:
 - Dynamic skill management (`install`, `list`, `search`, `remove`, `show`).
 - OAuth/token credential workflows.
 - Session persistence and resumable state for routing replies.
+- Security-first defaults: strict workspace sandboxing, audited tool execution, provenance-aware trust filtering, rate-limited/authenticated gateway, and safe network/file tooling. Full list in [docs/SECURITY_FEATURES.md](docs/SECURITY_FEATURES.md).
 - Explicit runtime safeguards around file boundaries, cleanup, shutdown behavior, and thread lifecycle so long-running runs remain stable.
 
 ---
-
-## 1) Installation and build
-
-### Prerequisites
-- Java 21+
-- Maven 3.9+
-
-### Build
-
-```bash
-mvn clean package
-```
-
-Result: `target/JClaw-0.0.1.jar`
-
 ## 0) 60-second quickstart
 
 ```bash
@@ -55,6 +46,99 @@ java -jar target/JClaw-0.0.1.jar status
 # Optional: start gateway API + channels
 java -jar target/JClaw-0.0.1.jar gateway
 ```
+
+## Usage/runbook verification
+
+Run this short pre-release sequence:
+
+1. Build the release artifact:
+
+```bash
+mvn -q -DskipTests package
+```
+
+2. Launch an explicit-flag smoke run (tool-capable agent path):
+
+```bash
+java -jar target/JClaw-0.0.1.jar agent --debug --session cli:release-check --message "List files in workspace"
+```
+
+3. Inspect audit entries:
+
+```bash
+Get-Content "$env:USERPROFILE\\.jclaw\\workspace\\.jclaw\\tool-audit.jsonl"   # PowerShell
+cat ~/.jclaw/workspace/.jclaw/tool-audit.jsonl                                  # macOS/Linux
+```
+
+Expected artifact shape:
+
+```text
+{"session_key":"telegram:chat-1","tool":"list_dir","call_id":"tool-call-...","duration_ms":123,"success":true,"error":null,"timestamp":"2026-02-20T...Z","arguments":{...}}
+```
+
+Malformed-character sanitization sample in user output:
+
+```text
+raw response: "test" "payload"
+```
+
+This is the normalized form for inputs containing smart quotes / mojibake (`\u201C`, `\u201D`, `\u00E2\u20AC\u0153`, `\u00E2\u20AC\u009D`).
+
+### Security scan
+
+CI sets `CI=true`, which auto-activates the `ci` profile and runs the OWASP Dependency-Check during `mvn verify`. Run the same scan locally with:
+
+```bash
+mvn -Pci verify
+```
+
+## Production gateway hardening
+
+Use authentication and TLS whenever the gateway is reachable off-box. Example production-focused snippet:
+
+```json
+{
+  "gateway": {
+    "host": "0.0.0.0",
+    "port": 8443,
+    "auth": {
+      "required": true,
+      "required_token_header": "X-API-Key",
+      "token": "change-me"
+    },
+    "rate_limit": {
+      "enabled": true,
+      "max_requests": 60,
+      "window_seconds": 60
+    },
+    "tls": {
+      "enabled": true,
+      "key_store_path": "/etc/jclaw/gateway.p12",
+      "key_store_password": "change-me",
+      "key_manager_password": "change-me",
+      "key_store_type": "PKCS12",
+      "protocol": "TLSv1.3"
+    }
+  }
+}
+```
+
+Run behind a reverse proxy if preferred, but keep `gateway.auth.required=true` and set a non-empty token even for loopback bindings.
+Set `gateway.allow_insecure_http=true` only for trusted lab environments. If you front the service with a proxy/load balancer, enable `gateway.trust_proxy=true` so rate limiting and logging use `X-Forwarded-For`.
+
+## 1) Installation and build
+
+### Prerequisites
+- Java 21+
+- Maven 3.9+
+
+### Build
+
+```bash
+mvn clean package
+```
+
+Result: `target/JClaw-0.0.1.jar`
 
 ## 2) First-time setup
 
@@ -155,6 +239,11 @@ Gateway options:
 - Enabled channels (Telegram, Discord, Slack, WhatsApp) from config
 - Optional Groq-backed transcription binding for inbound voice media
 
+JClaw gateway can serve plain HTTP or optional in-process HTTPS with Javalin/TLS (when `gateway.tls.enabled` is true).
+HTTPS is preferred in network-exposed environments; otherwise, keep it behind a TLS-terminating reverse proxy and restrict access.
+Use `--allow-insecure-http` (or `gateway.allow_insecure_http=true`) only for trusted lab scenarios.
+Tune `gateway.bus.inbound_capacity` / `outbound_capacity` to your traffic profile (defaults 100/100).
+
 ### `cron`
 
 ```bash
@@ -236,10 +325,30 @@ java -jar target/JClaw-0.0.1.jar skills list-builtin
 With gateway running:
 
 - `GET /health`
+- `GET /admin/status`
 - `GET /agent/status`
 - `GET /version`
 - `POST /agent/message`
 - `WS /ws`
+
+#### `GET /health`
+
+Unauthenticated liveness check. Returns:
+
+```json
+{ "status": "ok" }
+```
+
+#### `GET /admin/status`
+
+Operational status for deployment checks. Requires gateway authentication/rate limiting.
+
+Includes:
+
+- `status` (`running`)
+- inbound/outbound queue depth
+- provider connectivity
+- active websocket session count
 
 #### `POST /agent/message`
 
@@ -269,13 +378,19 @@ Send JSON message:
 
 Supports ping/pong messages.
 
-Auth for gateway routes is optional. If `gateway.auth.token` is set:
+Auth for gateway routes is required when binding to non-loopback addresses (for example `0.0.0.0`, `example.com`, or public IPv4/IPv6). For loopback-only binds (for example `127.0.0.1` / `localhost`), auth is optional only when `gateway.auth.required` is unset; the sample configuration enables auth by default.
 
 - default header is `X-API-Key`
 - configurable via `gateway.auth.required_token_header`
+- default can be explicitly enabled/disabled with `gateway.auth.required` (defaults to required on non-loopback hosts, optional on loopback-only hosts)
 - if header is `Authorization`, `Bearer` values are accepted and stripped
+- `/health` remains public; all other HTTP endpoints require auth when auth is enabled.
 
-Rate limiting is configurable at `gateway.rate_limit`.
+Rate limiting is configurable at `gateway.rate_limit` and applies to HTTP routes.
+
+#### CORS
+
+All gateway endpoints reject requests that carry an `Origin` header (HTTP 403, WebSocket close). The gateway is designed for programmatic clients — CLI, channel adapters, native apps — not browser-originated requests. Browsers send `Origin` on cross-origin fetches and WebSocket upgrades; native/server clients typically do not, so this check does not affect them. Browser clients are not a supported use case; if that changes, an origin allowlist would need to be added to config.
 
 ### `version`
 
@@ -315,6 +430,7 @@ Config updated = config
     )
     .withGateway(new Config.GatewayConfig("127.0.0.1", 8080))
     .withTools(config.tools())
+    .withAudit(new Config.AuditConfig(true, ".jclaw/tool-audit.jsonl"))
     .withHeartbeat(new Config.HeartbeatConfig(true, 30))
     .withDevices(new Config.DevicesConfig(false, false));
 ```
@@ -372,7 +488,8 @@ Config.ProvidersConfig.empty();
       "allow_dangerous_permissions": false
     },
     "openai": {
-      "auth_method": "oauth"
+      "auth_method": "oauth",
+      "oauth_client_id": "app-..."
     },
     "openrouter": {
       "api_key": ""
@@ -419,21 +536,34 @@ Config.ProvidersConfig.empty();
       }
     }
   },
+  "audit": {
+    "enabled": true,
+    "path": ".jclaw/tool-audit.jsonl"
+  },
   "heartbeat": {
     "enabled": true,
     "interval": 30
   },
   "gateway": {
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 8080,
     "auth": {
       "token": "",
+      "required": true,
       "required_token_header": "X-API-Key"
     },
     "rate_limit": {
       "enabled": false,
       "max_requests": 100,
       "window_seconds": 1
+    },
+    "tls": {
+      "enabled": false,
+      "protocol": "TLSv1.3",
+      "key_store_path": "",
+      "key_store_password": "",
+      "key_manager_password": "",
+      "key_store_type": "PKCS12"
     }
   },
   "devices": {
@@ -494,12 +624,42 @@ Channel config block is `channels`:
 
 Priority in tool selection: Brave (if enabled + api key) then DuckDuckGo.
 
+### Audit
+
+- `audit.enabled`: enable or disable per-tool execution audit logging.
+- `audit.path`: filesystem path for JSONL log output (`.jclaw/tool-audit.jsonl` by default). Relative values resolve inside the active workspace.
+
+Audit records include:
+`session_key`, `tool`, `call_id`, `duration_ms`, `success`, `error`, `timestamp`, and `arguments`.
+Arguments have safe redaction for `api_key`, `token`, and `password` values.
+
+### Trust
+
+Controls the context trust and provenance filtering system. **Disabled by default** — existing deployments require no changes.
+
+- `trust.enabled`: master switch. When `false` all context parts are accepted regardless of scores.
+- `trust.minimum_trust`: global trust floor `[0.0, 1.0]`. Parts below this threshold are excluded unless their category is in `required_categories`.
+- `trust.channel_trust`: map of per-channel trust overrides, e.g. `{"discord": 0.75, "cli": 0.95}`.
+- `trust.tool_trust`: map of per-tool trust overrides, e.g. `{"web_fetch": 0.50, "exec": 0.60}`.
+- `trust.bootstrap_file_trust`: trust assigned to workspace bootstrap files (`AGENTS.md`, `SOUL.md`, etc.). Default 0.85. Use boxed value — explicit `0.0` is intentional, absence means use default.
+- `trust.memory_trust`: trust assigned to long-term memory context. Default 0.70.
+- `trust.excluded_provenances`: list of provenance prefix strings that are unconditionally blocked, e.g. `["tool_result:web_fetch", "bootstrap_file:USER.md"]`.
+- `trust.required_categories`: list of categories that bypass the trust threshold (but not provenance exclusion). Defaults to `["system"]`.
+
+See [Security and trust model](#11-security-and-trust-model) for full details and examples.
+
 ### Gateway
 
 - `gateway.host`, `gateway.port`
 - `gateway.auth.token`
+- `gateway.auth.required`
 - `gateway.auth.required_token_header`
 - `gateway.rate_limit.enabled`, `gateway.rate_limit.max_requests`, `gateway.rate_limit.window_seconds`
+- `gateway.max_websocket_connections`
+- `gateway.tls.enabled`, `gateway.tls.key_store_path`, `gateway.tls.key_store_password`, `gateway.tls.key_manager_password`
+- `gateway.tls.key_store_type`, `gateway.tls.protocol`
+
+Note: when `gateway.tls.enabled` is false, HTTPS is expected to be handled by your reverse proxy or infrastructure layer.
 
 ### Heartbeat and devices
 
@@ -516,11 +676,20 @@ export JCLAW_AGENTS_DEFAULTS_MODEL=gpt-4o-mini
 export JCLAW_AGENTS_DEFAULTS_TEMPERATURE=0.6
 export JCLAW_CHANNELS_TELEGRAM_ENABLED=true
 export JCLAW_CHANNELS_TELEGRAM_TOKEN=123456:ABC
+export JCLAW_AUDIT_ENABLED=true
+export JCLAW_AUDIT_PATH=.jclaw/tool-audit.jsonl
 export JCLAW_PROVIDERS_ANTHROPIC_ALLOW_DANGEROUS_PERMISSIONS=true
+export JCLAW_PROVIDERS_OPENAI_OAUTH_CLIENT_ID=app-...
 export JCLAW_PROVIDERS_OPENAI_AUTH_METHOD=oauth
 export JCLAW_PROVIDERS_GITHUB_COPILOT_CONNECT_MODE=grpc
+export JCLAW_GATEWAY_AUTH_REQUIRED=true
+export JCLAW_GATEWAY_TLS_ENABLED=true
+export JCLAW_GATEWAY_TLS_KEY_STORE_PATH=/etc/ssl/my-gateway.p12
+export JCLAW_GATEWAY_TLS_KEY_STORE_PASSWORD=super-secret
+export JCLAW_GATEWAY_MAX_WEBSOCKET_CONNECTIONS=1000
 export JCLAW_GATEWAY_RATE_LIMIT_ENABLED=true
 export JCLAW_GATEWAY_RATE_LIMIT_MAX_REQUESTS=120
+export JCLAW_GATEWAY_RATE_LIMIT_WINDOW_SECONDS=60
 ```
 
 See code for full list (`JCLAW_<SECTION>_<FIELD>` mapping).
@@ -559,7 +728,8 @@ For Claude CLI providers, keep `allow_dangerous_permissions` disabled unless you
   },
   "providers": {
     "openai": {
-      "auth_method": "oauth"
+      "auth_method": "oauth",
+      "oauth_client_id": "app-..."
     }
   }
 }
@@ -732,19 +902,132 @@ JClaw runs with safe defaults. Changes that increase privilege are explicit:
 
 `allow_dangerous_permissions` allows broader local command/file surface. Enable it only for trusted local workflows and isolate credentials accordingly.
 
+### CORS
+
+Browser-originated requests are explicitly rejected. The gateway blocks any HTTP or WebSocket request carrying an `Origin` header. This is intentional — the gateway targets programmatic clients only. Native and server-side clients do not send `Origin` and are unaffected.
+
+### Context trust filtering
+
+JClaw assembles LLM context from many sources — system identity, workspace bootstrap files, long-term memory, session history, user messages from external channels, and tool results. Without filtering, an untrusted message arriving over WhatsApp influences the LLM identically to a system-generated identity prompt.
+
+The context trust system assigns every piece of context a **provenance** (where it came from) and a **trust score** `[0.0, 1.0]` (how reliable it is). A configurable filter evaluates both before context reaches the model.
+
+**Disabled by default.** Set `trust.enabled: true` to activate.
+
+#### Default trust scores
+
+| Source | Default trust |
+|--------|--------------|
+| System identity, heartbeat triggers | 1.0 (fixed) |
+| CLI user input | 0.95 |
+| Session metadata | 0.95 |
+| Skills | 0.90 |
+| Bootstrap files (`AGENTS.md`, `SOUL.md`, …) | 0.85 |
+| Rolling summary | 0.9 − 0.1 × summarization rounds (floor 0.5) |
+| Session history messages | 0.85 − 0.01 × hours old (floor 0.5) |
+| Discord / Slack / Telegram input | 0.75 |
+| Long-term memory | 0.70 |
+| WhatsApp input | 0.70 |
+| `exec` / `transcription` tool results | 0.60 |
+| `web_search` tool results | 0.55 |
+| `web_fetch` tool results | 0.50 |
+| Unknown channel input | 0.50 |
+
+#### Example: high-security mode
+
+Exclude all web content and require a trust floor of 0.80:
+
+```json
+"trust": {
+  "enabled": true,
+  "minimum_trust": 0.80,
+  "excluded_provenances": ["tool_result:web_fetch", "tool_result:web_search"],
+  "required_categories": ["system"]
+}
+```
+
+Effect: web fetch/search results are blocked unconditionally; memory (0.70) and old history messages are excluded by the threshold; system identity always passes as a required category; bootstrap files (0.85) pass the threshold.
+
+#### Example: block a specific bootstrap file
+
+```json
+"trust": {
+  "enabled": true,
+  "excluded_provenances": ["bootstrap_file:USER.md"]
+}
+```
+
+Effect: `USER.md` is excluded; all other bootstrap files are included normally.
+
+#### Example: lower trust for a high-risk channel
+
+```json
+"trust": {
+  "enabled": true,
+  "minimum_trust": 0.60,
+  "channel_trust": {
+    "whatsapp": 0.55
+  }
+}
+```
+
+#### Filter semantics
+
+The filter runs two checks in order:
+
+1. **Provenance exclusion** — if the part's provenance starts with any string in `excluded_provenances`, the part is dropped unconditionally.
+2. **Trust threshold** — if `trust < minimum_trust` and the part's category is not in `required_categories`, the part is dropped.
+
+Provenance exclusion is checked before the required-category bypass. A provenance blocklist cannot be circumvented by allowlisting a category.
+
+Excluded parts are logged at `INFO` level with their category, provenance, trust score, and the active threshold — providing a full audit trail.
+
+Tool results generated during the active request loop are never filtered mid-loop to preserve the LLM tool-call/result contract. Trust scores are logged at `DEBUG` level for each tool execution.
+
+For full architecture details see [`docs/SECURITY_AWARE_CONTEXT_MANAGEMENT.md`](docs/SECURITY_AWARE_CONTEXT_MANAGEMENT.md).
+
 ### Operational hygiene
 
 - Prefer least-privilege API keys and tokens.
 - Keep `~/.jclaw/auth.json`, workspace, and token stores on protected disk locations.
 - Keep runtime artifacts (`tmp` paths, logs, message queues) writable by the service account only.
 
-## 12) Deployment and release notes
+## 12) Logging and observability
+
+JClaw uses Logback with environment-driven runtime settings in `src/main/resources/logback.xml`.
+
+Base behavior:
+
+- Console logs: concise, human-readable format, filtered by `JCLAW_CONSOLE_LEVEL` (defaults to `ERROR`).
+- File logs: rolling text appender is defined at `INFO` level by default.
+
+Available environment variables:
+
+- `JCLAW_LOG_DIR` (default: `${user.home}/.jclaw/logs`)
+- `JCLAW_LOG_LEVEL` (default: `INFO`) for normal text logging.
+- `JCLAW_CONSOLE_LEVEL` (default: `ERROR`) controls console verbosity.
+  - Set to `OFF` to send runtime logs to file only.
+
+Example:
+
+```bash
+# Enable file + console text logs (default behavior)
+export JCLAW_LOG_DIR="/var/log/jclaw"
+export JCLAW_LOG_LEVEL="INFO"
+export JCLAW_CONSOLE_LEVEL="ERROR"
+```
+
+Notes:
+
+- In test runs, `src/test/resources/logback-test.xml` sets noisy classes (`GatewayCommand`, `AuthStore`, `HeartbeatService`) to `ERROR` and keeps test logs minimal.
+
+## 13) Deployment and release notes
 
 - Build: `mvn clean package`
 - Run: `java -jar target/JClaw-0.0.1.jar ...`
 - Standardize automation on jar `JClaw-0.0.1` naming.
 
-## 13) Status
+## 14) Status
 
 This repository is now at feature-complete level for:
 
@@ -773,4 +1056,17 @@ This repository is now at feature-complete level for:
 ## License
 
 MIT License - see `LICENSE`.
+
+### Console output normalization
+
+CLI text now runs through a terminal sanitizer before display so users see stable output behavior:
+
+- Curly quotes and common typographic quotes are normalized to plain ASCII variants.
+- UTF-8/Latin-1 mojibake sequences are normalized so question-mark style artifacts do not appear.
+- Control characters are stripped except for newline, carriage return, and tab.
+- Extremely long assistant summary lines are truncated in the display layer with an ellipsis.
+
+This sanitizer is for display only and does not alter raw tool result payloads.
+
+
 

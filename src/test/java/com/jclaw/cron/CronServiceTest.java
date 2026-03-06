@@ -10,8 +10,12 @@ import java.io.PrintStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -28,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CronServiceTest {
     @Test
-    void testCronServiceCreation(@TempDir Path tempDir) {
+    void cronServiceCreation(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger counter = new AtomicInteger(0);
 
@@ -41,7 +45,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testAddJob(@TempDir Path tempDir) {
+    void addCronJob(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -62,7 +66,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testListJobs(@TempDir Path tempDir) {
+    void listCronJobs(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -74,7 +78,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testRemoveJob(@TempDir Path tempDir) {
+    void removeCronJob(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -86,7 +90,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testCronExpression(@TempDir Path tempDir) {
+    void cronExpressionWorks(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -111,7 +115,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testCronExpressionDailyAt9AM(@TempDir Path tempDir) {
+    void cronExpressionDailyAt9AM(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -133,7 +137,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testAddJobWithDeliveryMetadata(@TempDir Path tempDir) {
+    void addJobWithDeliveryMetadata(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
 
@@ -159,7 +163,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testLoadsPersistedJobsWithoutStart(@TempDir Path tempDir) {
+    void loadsPersistedJobsWithoutStart(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron.json");
         CronService writer = new CronService(storePath.toString(), job -> "ok");
         writer.addJob("job1", "Message 1", null, true, 10, null, null, false);
@@ -169,7 +173,26 @@ class CronServiceTest {
     }
 
     @Test
-    void testStartupAndShutdownLifecycle(@TempDir Path tempDir) throws Exception {
+    void cronStorePermissionsAreOwnerOnly(@TempDir Path tempDir) throws Exception {
+        Path storePath = tempDir.resolve("cron.json");
+        CronService service = new CronService(storePath.toString(), job -> "ok");
+        service.addJob("job1", "Message 1", null, true, 10, null, null, false);
+
+        assertTrue(Files.exists(storePath));
+        if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(storePath);
+            assertEquals(Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), permissions);
+        } else if (FileSystems.getDefault().supportedFileAttributeViews().contains("acl")) {
+            AclFileAttributeView aclView = Files.getFileAttributeView(storePath, AclFileAttributeView.class);
+            if (aclView != null) {
+                List<AclEntry> acl = aclView.getAcl();
+                assertFalse(acl.isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void startupAndShutdownLifecycle(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger runCount = new AtomicInteger();
         CronService service = new CronService(storePath.toString(), job -> {
@@ -193,7 +216,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testConcurrentWritesAreDurable(@TempDir Path tempDir) throws Exception {
+    void concurrentWritesAreDurable(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         CronService service = new CronService(storePath.toString(), job -> "ok");
         int jobCount = 60;
@@ -223,7 +246,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testAgentModeRegistersCronTool(@TempDir Path tempDir) throws Exception {
+    void agentModeRegistersCronTool(@TempDir Path tempDir) throws Exception {
         List<List<Tool>> providerTools = Collections.synchronizedList(new ArrayList<>());
         LLMProvider provider = (messages, tools) -> {
             providerTools.add(new ArrayList<>(tools));
@@ -246,7 +269,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testOneTimeJobsAreNotPersistentByDefault(@TempDir Path tempDir) throws Exception {
+    void oneTimeJobsAreNotPersistentByDefault(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger runCount = new AtomicInteger();
         CronService service = new CronService(storePath.toString(), job -> {
@@ -269,7 +292,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testOneTimeJobsAreRemovedEvenOnFailure(@TempDir Path tempDir) throws Exception {
+    void oneTimeJobsAreRemovedEvenOnFailure(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger runCount = new AtomicInteger();
         CronService service = new CronService(
@@ -299,7 +322,7 @@ class CronServiceTest {
     }
 
     @Test
-    void testStartSchedulesExistingJobsWithoutReloadingStore(@TempDir Path tempDir) throws Exception {
+    void startSchedulesExistingJobsWithoutReloadingStore(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger runCount = new AtomicInteger();
         CronService service = new CronService(storePath.toString(), job -> {

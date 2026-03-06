@@ -5,7 +5,6 @@ import com.jclaw.runtime.ExecutionContext;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +26,19 @@ public class ExecTool implements Tool {
     private static final Pattern CONTROL_CHAR_PATTERN = Pattern.compile("[&|;<>`$]");
     private static final Pattern PATH_TRAVERSAL_PATTERN = Pattern.compile("(^|[\\\\/])\\.\\.(?:[\\\\/]|$)");
     private static final boolean WINDOWS = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
+    private static final Set<String> BLOCKED_FIND_FLAGS = Set.of(
+        "-exec",
+        "-execdir",
+        "-ok",
+        "-okdir",
+        "-delete",
+        "-fprintf",
+        "-fprint",
+        "-fprint0",
+        "-fls",
+        "-fprintx",
+        "-fprint0x"
+    );
 
     private static final Set<String> ALLOWED_UNIX_COMMANDS = Set.of(
         "echo",
@@ -43,7 +55,6 @@ public class ExecTool implements Tool {
     );
     private static final Set<String> ALLOWED_WINDOWS_COMMANDS = Set.of(
         "cmd",
-        "powershell",
         "echo",
         "dir",
         "type",
@@ -112,21 +123,15 @@ public class ExecTool implements Tool {
             }
 
             String command = ((String) commandValue).trim();
-            if (command.isBlank()) {
-                return ToolResult.error("command is required");
+            String commandError = validateCommand(command);
+            if (commandError != null) {
+                return ToolResult.error(commandError);
             }
-            if (command.length() > MAX_COMMAND_LENGTH) {
-                return ToolResult.error("command is too long");
-            }
-            if (CONTROL_CHAR_PATTERN.matcher(command).find()) {
-                return ToolResult.error("Command blocked by safety guard (control characters are not allowed)");
-            }
-
             List<String> commandTokens = splitCommand(command);
             if (commandTokens.isEmpty()) {
                 return ToolResult.error("command is required");
             }
-            String commandError = validateCommand(command, commandTokens);
+            commandError = validateCommandInternal(commandTokens);
             if (commandError != null) {
                 return ToolResult.error(commandError);
             }
@@ -209,12 +214,14 @@ public class ExecTool implements Tool {
         if (remaining <= 0L) {
             return 0L;
         }
+        // Never run past request-level timeout or the hard default, whichever is sooner.
         return Math.min(DEFAULT_TIMEOUT_MS, remaining);
     }
 
     private boolean waitForProcess(Process process, ExecutionContext context, long timeoutMs) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         while (true) {
+            // Poll both cancellation and deadline on short intervals so callers can stop long-running commands promptly.
             if (context.isCancelled()) {
                 destroyProcessTree(process);
                 return false;
@@ -271,7 +278,28 @@ public class ExecTool implements Tool {
         }
     }
 
-    private String validateCommand(String command, List<String> tokens) {
+    public String validateCommand(String command) {
+        if (command == null) {
+            return "command is required";
+        }
+        String trimmed = command.trim();
+        if (trimmed.isBlank()) {
+            return "command is required";
+        }
+        if (trimmed.length() > MAX_COMMAND_LENGTH) {
+            return "command is too long";
+        }
+        if (CONTROL_CHAR_PATTERN.matcher(trimmed).find()) {
+            return "Command blocked by safety guard (control characters are not allowed)";
+        }
+        List<String> tokens = splitCommand(trimmed);
+        if (tokens.isEmpty()) {
+            return "command is required";
+        }
+        return validateCommandInternal(tokens);
+    }
+
+    private String validateCommandInternal(List<String> tokens) {
         if (tokens.size() > MAX_COMMAND_ARGS) {
             return "Command blocked by safety guard (too many arguments)";
         }
@@ -303,6 +331,9 @@ public class ExecTool implements Tool {
 
         if (!ALLOWED_UNIX_COMMANDS.contains(executable)) {
             return "Command blocked by safety guard (command not allowed): " + executable + ". Supported commands: " + allowedCommandsSummary();
+        }
+        if ("find".equals(executable) && containsBlockedFindFlag(tokens)) {
+            return "Command blocked by safety guard (find action flags are not allowed)";
         }
         return validateWorkspaceArguments(tokens);
     }
@@ -340,6 +371,18 @@ public class ExecTool implements Tool {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private boolean containsBlockedFindFlag(List<String> tokens) {
+        for (String token : tokens) {
+            for (String blocked : BLOCKED_FIND_FLAGS) {
+                // Match exact flag or forms like -exec: or -exec=
+                if (token.equals(blocked) || token.startsWith(blocked + ":") || token.startsWith(blocked + "=")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private List<String> splitCommand(String command) {
@@ -394,7 +437,7 @@ public class ExecTool implements Tool {
 
     private static String allowedCommandsSummary() {
         return System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")
-                ? "cmd, powershell, echo, dir, type, findstr, ping"
+                ? "cmd, echo, dir, type, findstr, ping"
                 : "echo, ls, cat, pwd, date, head, tail, wc, printf, find, sleep";
     }
 }

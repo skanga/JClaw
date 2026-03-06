@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GroqTranscriberTest {
 
     @Test
-    void testIsAvailableTracksApiKeyPresence() {
+    void isAvailableTracksApiKeyPresence() {
         GroqTranscriber missing = new GroqTranscriber("");
         GroqTranscriber present = new GroqTranscriber("test-key");
 
@@ -33,7 +33,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeFailsWhenFileMissing() {
+    void transcribeFailsWhenFileMissing() {
         GroqTranscriber transcriber = new GroqTranscriber("test-key");
 
         IOException error = assertThrows(
@@ -44,7 +44,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeRejectsEmptyPath() {
+    void transcribeRejectsEmptyPath() {
         GroqTranscriber transcriber = new GroqTranscriber("test-key");
         IOException error = assertThrows(
             IOException.class,
@@ -54,7 +54,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeRejectsMissingApiKey() {
+    void transcribeRejectsMissingApiKey() {
         GroqTranscriber transcriber = new GroqTranscriber("");
         IOException error = assertThrows(
             IOException.class,
@@ -64,7 +64,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeReturnsParsedTextForSuccessResponse() throws Exception {
+    void transcribeReturnsParsedTextForSuccessResponse() throws Exception {
         AtomicReference<String> seenUrl = new AtomicReference<>();
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(newResponseInterceptor(
@@ -100,7 +100,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeUsesDefaultApiBaseWhenNullProvided() throws Exception {
+    void transcribeUsesDefaultApiBaseWhenNullProvided() throws Exception {
         AtomicReference<String> seenUrl = new AtomicReference<>();
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(newResponseInterceptor(
@@ -134,7 +134,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeRejectsMissingTextInResponse() throws Exception {
+    void transcribeRejectsMissingTextInResponse() throws Exception {
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(newResponseInterceptor(200, "{\"language\":\"en\",\"duration\":1.0}", null))
             .build();
@@ -155,7 +155,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeRejectsUnsuccessfulResponse() throws Exception {
+    void transcribeRejectsUnsuccessfulResponse() throws Exception {
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(newResponseInterceptor(503, "rate limit", null))
             .build();
@@ -176,7 +176,7 @@ class GroqTranscriberTest {
     }
 
     @Test
-    void testTranscribeRejectsOversizedFile() throws Exception {
+    void transcribeRejectsOversizedFile() throws Exception {
         Path file = Files.createTempFile("groq-big", ".ogg");
         try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "rw")) {
             raf.setLength(50L * 1024L * 1024L + 1L);

@@ -7,9 +7,14 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
 import com.jclaw.tools.ToolResult;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.util.JsonMappers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,9 +30,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * Tests the iterative tool execution loop in AgentLoop
  */
 class AgentLoopToolExecutionTest {
+    private static final ObjectMapper MAPPER = JsonMappers.json();
 
     @Test
-    void testToolExecutionLoop(@TempDir Path tempDir) {
+    void toolExecutionLoop(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         AtomicInteger toolCallCount = new AtomicInteger(0);
 
@@ -92,7 +98,69 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testNoToolCalls(@TempDir Path tempDir) {
+    void toolExecutionWritesAuditLog(@TempDir Path tempDir) throws IOException {
+        Config config = ConfigLoader.createDefault()
+            .withAudit(new Config.AuditConfig(true, ".jclaw/tool-audit.jsonl", 5_000_000L));
+        AtomicInteger toolCallCount = new AtomicInteger(0);
+
+        LLMProvider mockProvider = (messages, tools) -> {
+            if (toolCallCount.getAndIncrement() == 0) {
+                return new LLMProvider.LLMResponse(
+                    "Need write tool",
+                    List.of(new LLMProvider.ToolCall(
+                        "call-001",
+                        "test_tool",
+                        Map.of("path", "tmp.txt", "password", "secret")
+                    )),
+                    "tool_calls"
+                );
+            }
+            return new LLMProvider.LLMResponse("tool done", List.of(), "end_turn");
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, mockProvider);
+        agent.registerTool(new com.jclaw.tools.Tool() {
+            @Override
+            public String name() {
+                return "test_tool";
+            }
+
+            @Override
+            public String description() {
+                return "A test tool";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object");
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> args) {
+                return ToolResult.success("ok");
+            }
+        });
+
+        agent.processDirect("audit run", "audit-session");
+
+        Path auditFile = tempDir.resolve(".jclaw/tool-audit.jsonl");
+        assertTrue(Files.exists(auditFile), "Expected tool audit file to be created");
+        List<String> lines = Files.readAllLines(auditFile);
+        assertEquals(1, lines.size());
+
+        JsonNode event = MAPPER.readTree(lines.getFirst());
+        assertEquals("audit-session", event.path("session_key").asText());
+        assertEquals("test_tool", event.path("tool").asText());
+        assertEquals("call-001", event.path("call_id").asText());
+        assertTrue(event.path("duration_ms").asLong() >= 0);
+        assertEquals(true, event.path("success").asBoolean());
+        assertTrue(event.path("timestamp").isTextual());
+        assertTrue(event.path("error").isNull());
+        assertEquals("[REDACTED]", event.path("arguments").path("password").asText());
+    }
+
+    @Test
+    void returnsResponseWithNoToolCalls(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
 
         // Mock LLM that never calls tools
@@ -111,7 +179,7 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testMaxIterations(@TempDir Path tempDir) {
+    void stopsAtMaxIterations(@TempDir Path tempDir) {
         Config baseConfig = ConfigLoader.createDefault();
         Config.AgentDefaults defaults = baseConfig.agents().defaults();
         // Keep this test deterministic by avoiding async summarization side-effects.
@@ -176,7 +244,7 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testMultipleToolCalls(@TempDir Path tempDir) {
+    void multipleToolCalls(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         List<String> executedTools = new ArrayList<>();
 
@@ -224,7 +292,7 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testAsyncSpawnCompletionUsesMessageCallback(@TempDir Path tempDir) throws Exception {
+    void asyncSpawnCompletionUsesMessageCallback(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
         CountDownLatch completionLatch = new CountDownLatch(1);
         AtomicReference<String> deliveredMessage = new AtomicReference<>();
@@ -271,7 +339,7 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testProviderErrorIsNotStoredAsAssistantContent(@TempDir Path tempDir) {
+    void providerErrorIsNotStoredAsAssistantContent(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         AtomicInteger invocation = new AtomicInteger(0);
         AtomicReference<List<Message>> secondCallMessages = new AtomicReference<>();
@@ -311,7 +379,7 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
-    void testProcessDirectHonorsCancelledContext(@TempDir Path tempDir) {
+    void processDirectHonorsCancelledContext(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
             "This should not run",

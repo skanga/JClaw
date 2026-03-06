@@ -2,6 +2,7 @@ package com.jclaw.channels;
 
 import com.jclaw.media.MediaContract;
 import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.OkHttpClients;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -26,7 +27,7 @@ public class MediaDownloader {
     private static final Logger log = LoggerFactory.getLogger(MediaDownloader.class);
     private static final long MAX_RESPONSE_BYTES = MediaContract.MAX_MEDIA_FILE_BYTES;
     private static final OkHttpClient HTTP_CLIENT = HttpClientSupport.applyResponseLimits(
-        new OkHttpClient.Builder()
+        OkHttpClients.pooledBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS),
         MAX_RESPONSE_BYTES,

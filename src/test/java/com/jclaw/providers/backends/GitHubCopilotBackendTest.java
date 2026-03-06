@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.providers.backends.copilot.CopilotSessionClient;
-import com.jclaw.providers.unified.UnifiedProviderRequest;
-import com.jclaw.providers.unified.UnifiedProviderResponse;
+import com.jclaw.providers.common.ProviderRequest;
+import com.jclaw.providers.common.ProviderResponse;
 import com.jclaw.runtime.ExecutionContext;
 import org.junit.jupiter.api.Test;
 
@@ -22,14 +22,14 @@ class GitHubCopilotBackendTest {
     @Test
     void defaultsToGrpcAndSerializesPromptMessages() throws Exception {
         CapturingClient client = new CapturingClient("copilot says hi");
-        GitHubCopilotBackend backend = new GitHubCopilotBackend(
+        GitHubCopilotBackendGenerator backend = new GitHubCopilotBackendGenerator(
             "localhost:4321",
             null,
             "gpt-4.1",
             client
         );
 
-        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+        ProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
 
         assertEquals("copilot says hi", response.content());
         assertEquals("end_turn", response.stopReason());
@@ -48,7 +48,7 @@ class GitHubCopilotBackendTest {
     @Test
     void unsupportedConnectModeProducesDeterministicConfigError() {
         CapturingClient client = new CapturingClient("unused");
-        GitHubCopilotBackend backend = new GitHubCopilotBackend(
+        GitHubCopilotBackendGenerator backend = new GitHubCopilotBackendGenerator(
             "localhost:4321",
             "stdio",
             "gpt-4.1",
@@ -69,14 +69,14 @@ class GitHubCopilotBackendTest {
             "Need to read a file.\n{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\"}]}",
             "tool_calls"
         );
-        GitHubCopilotBackend backend = new GitHubCopilotBackend(
+        GitHubCopilotBackendGenerator backend = new GitHubCopilotBackendGenerator(
             "localhost:4321",
             null,
             "gpt-4.1",
             client
         );
 
-        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+        ProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
 
         assertEquals("Need to read a file.", response.content());
         assertEquals("tool_calls", response.stopReason());
@@ -86,11 +86,11 @@ class GitHubCopilotBackendTest {
         assertEquals("README.md", response.toolCalls().getFirst().arguments().get("path"));
     }
 
-    private static UnifiedProviderRequest sampleRequest() {
-        return new UnifiedProviderRequest(
+    private static ProviderRequest sampleRequest() {
+        return new ProviderRequest(
             List.of(
-                new UnifiedProviderRequest.RequestMessage("user", "Hello", List.of(), null),
-                new UnifiedProviderRequest.RequestMessage("assistant", "Hi there", List.of(), null)
+                new ProviderRequest.RequestMessage("user", "Hello", List.of(), null),
+                new ProviderRequest.RequestMessage("assistant", "Hi there", List.of(), null)
             ),
             List.of(),
             "gpt-4.1",

@@ -3,6 +3,7 @@ package com.jclaw.tools;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
+import com.jclaw.util.TextUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -118,7 +119,7 @@ public class SubagentTool implements Tool, ContextualTool {
             + "Iterations: " + result.iterations() + "\n"
             + "Result: " + result.content();
 
-        String forUser = truncate(result.content(), 500);
+        String forUser = TextUtils.truncate(result.content(), 500);
         return ToolResult.rich(llmContent, forUser);
     }
 
@@ -134,12 +135,5 @@ public class SubagentTool implements Tool, ContextualTool {
         if (tool instanceof MessageTool messageTool) {
             messageTool.setSendCallback(callback);
         }
-    }
-
-    private String truncate(String text, int maxLen) {
-        if (text == null || text.length() <= maxLen) {
-            return text == null ? "" : text;
-        }
-        return text.substring(0, maxLen) + "...";
     }
 }

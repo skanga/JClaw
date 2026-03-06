@@ -6,6 +6,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.Map;
 import static com.jclaw.util.TextUtils.asString;
 import static com.jclaw.util.TextUtils.hasText;
+import static com.jclaw.util.TextUtils.resolvePathInWorkspace;
 
 /**
  * Append content to the end of a file.
@@ -60,10 +61,7 @@ public class AppendFileTool implements Tool {
         }
 
         try {
-            Path target = resolvePath(pathArg);
-            if (restrictToWorkspace && !target.startsWith(workspace)) {
-                return ToolResult.error("Path is outside working directory");
-            }
+            Path target = resolvePathInWorkspace(pathArg, workspace, restrictToWorkspace);
 
             if (target.getParent() != null) {
                 Files.createDirectories(target.getParent());
@@ -79,13 +77,5 @@ public class AppendFileTool implements Tool {
         } catch (Exception e) {
             return ToolResult.error("failed to append to file: " + e.getMessage(), e);
         }
-    }
-
-    private Path resolvePath(String pathArg) {
-        Path path = Path.of(pathArg);
-        if (path.isAbsolute()) {
-            throw new IllegalArgumentException("absolute paths are not allowed");
-        }
-        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 }

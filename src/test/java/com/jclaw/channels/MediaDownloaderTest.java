@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MediaDownloaderTest {
 
     @Test
-    void testDownloadToTempWritesResponseToDisk() throws Exception {
+    void downloadToTempWritesResponseToDisk() throws Exception {
             byte[] expectedBytes = {1, 2, 3, 4, 5};
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
         server.createContext("/media", exchange -> {
@@ -56,7 +56,7 @@ class MediaDownloaderTest {
     }
 
     @Test
-    void testDownloadToTempForwardsCustomHeaders() throws Exception {
+    void downloadToTempForwardsCustomHeaders() throws Exception {
         AtomicReference<String> authorization = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
         server.createContext("/media", exchange -> {
@@ -81,7 +81,7 @@ class MediaDownloaderTest {
     }
 
     @Test
-    void testDownloadToTempRejectsFilesAboveConfiguredSizeLimit() throws Exception {
+    void downloadToTempRejectsFilesAboveConfiguredSizeLimit() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
         long maxBytes = MediaContract.MAX_MEDIA_FILE_BYTES;
         server.createContext("/media", exchange -> {
@@ -101,7 +101,7 @@ class MediaDownloaderTest {
     }
 
     @Test
-    void testDownloadToTempReturnsNullWhenHttpRequestFails() throws Exception {
+    void downloadToTempReturnsNullWhenHttpRequestFails() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
         server.createContext("/media", exchange -> {
             byte[] data = "unavailable".getBytes();
@@ -121,7 +121,7 @@ class MediaDownloaderTest {
     }
 
     @Test
-    void testDownloadToTempFallsBackToDefaultExtensionForBlankExtension() throws Exception {
+    void downloadToTempFallsBackToDefaultExtensionForBlankExtension() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
         server.createContext("/media", exchange -> {
             byte[] data = new byte[]{1, 2};
@@ -144,14 +144,14 @@ class MediaDownloaderTest {
     }
 
     @Test
-    void testMediaSizeBoundaryIsInclusive() {
+    void mediaSizeBoundaryIsInclusive() {
         assertTrue(MediaContract.isWithinMediaLimit(-1));
         assertTrue(MediaContract.isWithinMediaLimit(MediaContract.MAX_MEDIA_FILE_BYTES));
         assertFalse(MediaContract.isWithinMediaLimit(MediaContract.MAX_MEDIA_FILE_BYTES + 1));
     }
 
     @Test
-    void testCleanupOldFilesRemovesOldMediaEntries() throws Exception {
+    void cleanupOldFilesRemovesOldMediaEntries() throws Exception {
         Path tempDir = Paths.get(System.getProperty("java.io.tmpdir"), "jclaw-media");
         Files.createDirectories(tempDir);
         Path staleFile = tempDir.resolve("media_stale.bin");

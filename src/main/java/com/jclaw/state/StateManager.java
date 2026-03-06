@@ -91,6 +91,7 @@ public class StateManager {
         lock.writeLock().lock();  // Exclusive write lock
         try {
             synchronized (persistenceLock) {
+                // Re-read latest state before mutation to avoid stale write races across processes/threads.
                 State latest = load();
                 state = new State(channel, latest.lastChatId(), Instant.now());
                 saveAtomic();
@@ -112,6 +113,7 @@ public class StateManager {
         lock.writeLock().lock();  // Exclusive write lock
         try {
             synchronized (persistenceLock) {
+                // Re-read latest state before mutation to avoid clobbering sibling updates.
                 State latest = load();
                 state = new State(latest.lastChannel(), chatId, Instant.now());
                 saveAtomic();

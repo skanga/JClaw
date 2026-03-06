@@ -2,10 +2,10 @@
 package com.jclaw.providers;
 
 import com.jclaw.auth.AuthStore;
-import com.jclaw.providers.backends.ClaudeCodeBackend;
-import com.jclaw.providers.backends.CodexBackend;
-import com.jclaw.providers.backends.GitHubCopilotBackend;
-import com.jclaw.providers.unified.UnifiedBackendProvider;
+import com.jclaw.providers.backends.ClaudeCodeBackendGenerator;
+import com.jclaw.providers.backends.CodexBackendGenerator;
+import com.jclaw.providers.backends.GitHubCopilotBackendGenerator;
+import com.jclaw.providers.common.BackendProvider;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
 import org.junit.jupiter.api.Test;
@@ -15,21 +15,21 @@ import java.lang.reflect.Method;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
-import java.net.ProxySelector;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProviderFactoryTest {
     @Test
-    void testResolveModelStripsNvidiaPrefixForVllm() throws Exception {
+    void resolveModelStripsNvidiaPrefixForVllm() throws Exception {
         Method resolveModel = ProviderFactory.class.getDeclaredMethod("resolveModel", String.class, String.class);
         resolveModel.setAccessible(true);
 
@@ -44,7 +44,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testResolveModelDefaultsByProvider() throws Exception {
+    void resolveModelDefaultsByProvider() throws Exception {
         Method resolveModel = ProviderFactory.class.getDeclaredMethod("resolveModel", String.class, String.class);
         resolveModel.setAccessible(true);
 
@@ -56,7 +56,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testResolveByModelHintPrefersOpenRouterForOpenRouterPrefix() throws Exception {
+    void resolveByModelHintPrefersOpenRouterForOpenRouterPrefix() throws Exception {
         Method resolveByModelHint = ProviderFactory.class.getDeclaredMethod(
             "resolveByModelHint",
             Config.ProvidersConfig.class,
@@ -82,7 +82,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testResolveByModelHintReturnsNullWhenHintTargetProviderNotConfigured() throws Exception {
+    void resolveByModelHintReturnsNullWhenHintTargetProviderNotConfigured() throws Exception {
         Method resolveByModelHint = ProviderFactory.class.getDeclaredMethod(
             "resolveByModelHint",
             Config.ProvidersConfig.class,
@@ -107,7 +107,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testCreateAnthropicProviderRequiresCredentials() {
+    void createAnthropicProviderRequiresCredentials() {
         Config config = ConfigLoader.createDefault();
         IllegalArgumentException error =
             assertThrows(IllegalArgumentException.class, () -> ProviderFactory.create(config));
@@ -115,7 +115,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testCreateOpenAIProvider() {
+    void createOpenAIProvider() {
         Config config = withProviders(
             "openai",
             "gpt-4o-mini",
@@ -135,7 +135,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testOpenAiProviderAppliesConfiguredProxy() throws Exception {
+    void openAiProviderAppliesConfiguredProxy() throws Exception {
         Config config = withProviders(
             "openai",
             "gpt-4o-mini",
@@ -161,7 +161,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testAnthropicProviderAppliesConfiguredProxy() throws Exception {
+    void anthropicProviderAppliesConfiguredProxy() throws Exception {
         Config config = withProviders(
             "anthropic",
             "claude-3-5-sonnet-20241022",
@@ -194,7 +194,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testAuthMethodOnlyAnthropicConfigRequiresStoredToken() {
+    void authMethodOnlyAnthropicConfigRequiresStoredToken() {
         Path dir;
         try {
             dir = Files.createTempDirectory("jclaw-provider-factory-anthropic-authmethod");
@@ -242,7 +242,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testAuthMethodOnlyOpenAIConfigRequiresStoredToken() throws Exception {
+    void authMethodOnlyOpenAIConfigRequiresStoredToken() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-provider-factory-openai-authmethod");
         Path storePath = dir.resolve("auth.json");
         String previous = System.getProperty("jclaw.auth.store");
@@ -281,7 +281,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testModelBasedProviderSelection() {
+    void modelBasedProviderSelection() {
         Config config = withProviders(
             "",
             "gpt-4o-mini",
@@ -301,7 +301,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testModelFallbackToVllmWhenOpenRouterUnavailable() {
+    void modelFallbackToVllmWhenOpenRouterUnavailable() {
         Config config = withProviders(
             "",
             "llama-3.1-70b",
@@ -321,7 +321,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testExplicitNvidiaProviderUsesNvidiaConfig() throws Exception {
+    void explicitNvidiaProviderUsesNvidiaConfig() throws Exception {
         Config config = withProviders(
             "nvidia",
             "nvidia/llama-3.1-405b",
@@ -344,7 +344,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testExplicitNvidiaProviderDoesNotFallbackToVllmConfig() {
+    void explicitNvidiaProviderDoesNotFallbackToVllmConfig() {
         Config config = withProviders(
             "nvidia",
             "nvidia/llama-3.1-405b",
@@ -367,7 +367,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testNvidiaModelHintUsesNvidiaConfig() throws Exception {
+    void nvidiaModelHintUsesNvidiaConfig() throws Exception {
         Config config = withProviders(
             "",
             "nvidia/llama-3.1-405b",
@@ -390,7 +390,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testUnknownProviderIsRejectedDeterministically() {
+    void unknownProviderIsRejectedDeterministically() {
         Config config = withProviders(
             "not-a-provider",
             "claude-sonnet-4",
@@ -411,7 +411,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testExplicitProviderMisconfigurationDoesNotFallback() {
+    void explicitProviderMisconfigurationDoesNotFallback() {
         Config config = withProviders(
             "anthropic",
             "claude-3-5-sonnet-20241022",
@@ -432,7 +432,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testCreateThrowsWhenNoMatchingProvider() {
+    void createThrowsWhenNoMatchingProvider() {
         Config config = withProviders(
             "openrouter",
             "openrouter-model",
@@ -451,7 +451,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testModelHintDoesNotInferOpenAIFromNonCanonicalPrefixes() throws Exception {
+    void modelHintDoesNotInferOpenAIFromNonCanonicalPrefixes() throws Exception {
         Method resolveByModelHint = ProviderFactory.class.getDeclaredMethod(
             "resolveByModelHint",
             Config.ProvidersConfig.class,
@@ -477,7 +477,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testRemovedProvidersAreRejectedDeterministically() {
+    void removedProvidersAreRejectedDeterministically() {
         for (String provider : new String[] {"deepseek", "moonshot", "shengsuanyun"}) {
             Config config = withProviders(
                 provider,
@@ -500,7 +500,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testExplicitGptAliasIsRejectedByProviderResolver() {
+    void explicitGptAliasIsRejectedByProviderResolver() {
         Config config = withProviders(
             "gpt",
             "gpt-4o-mini",
@@ -523,7 +523,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testClaudeCodeAliasesRouteToUnifiedClaudeBackend() throws Exception {
+    void claudeCodeAliasesRouteToUnifiedClaudeBackend() throws Exception {
         for (String alias : new String[] {"claude-cli", "claude-code", "claudecode"}) {
             Config config = withProviders(
                 alias,
@@ -541,13 +541,13 @@ class ProviderFactoryTest {
             );
 
             LLMProvider provider = ProviderFactory.create(config);
-            UnifiedBackendProvider unified = assertInstanceOf(UnifiedBackendProvider.class, provider);
-            assertInstanceOf(ClaudeCodeBackend.class, extractUnifiedBackend(unified));
+            BackendProvider unified = assertInstanceOf(BackendProvider.class, provider);
+            assertInstanceOf(ClaudeCodeBackendGenerator.class, extractUnifiedBackend(unified));
         }
     }
 
     @Test
-    void testOpenAiAuthMethodRoutesToUnifiedCodexBackend() throws Exception {
+    void openAiAuthMethodRoutesToUnifiedCodexBackend() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-provider-factory-test");
         Path storePath = dir.resolve("auth.json");
         String previous = System.getProperty("jclaw.auth.store");
@@ -575,8 +575,8 @@ class ProviderFactoryTest {
             );
 
             LLMProvider provider = ProviderFactory.create(config);
-            UnifiedBackendProvider unified = assertInstanceOf(UnifiedBackendProvider.class, provider);
-            assertInstanceOf(CodexBackend.class, extractUnifiedBackend(unified));
+            BackendProvider unified = assertInstanceOf(BackendProvider.class, provider);
+            assertInstanceOf(CodexBackendGenerator.class, extractUnifiedBackend(unified));
         } finally {
             if (previous == null) {
                 System.clearProperty("jclaw.auth.store");
@@ -592,7 +592,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testOpenAiCodexBackendAppliesConfiguredProxy() throws Exception {
+    void openAiCodexBackendAppliesConfiguredProxy() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-provider-factory-proxy-test");
         Path storePath = dir.resolve("auth.json");
         String previous = System.getProperty("jclaw.auth.store");
@@ -620,8 +620,8 @@ class ProviderFactoryTest {
             );
 
             LLMProvider provider = ProviderFactory.create(config);
-            UnifiedBackendProvider unified = assertInstanceOf(UnifiedBackendProvider.class, provider);
-            CodexBackend backend = assertInstanceOf(CodexBackend.class, extractUnifiedBackend(unified));
+            BackendProvider unified = assertInstanceOf(BackendProvider.class, provider);
+            CodexBackendGenerator backend = assertInstanceOf(CodexBackendGenerator.class, extractUnifiedBackend(unified));
 
             Proxy proxy = extractCodexBackendProxy(backend);
             assertNotNull(proxy);
@@ -644,7 +644,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testOpenAiAuthMethodDoesNotFallbackToApiKeyWhenStoreCredentialMissing() {
+    void openAiAuthMethodDoesNotFallbackToApiKeyWhenStoreCredentialMissing() {
         Config config = withProviders(
             "openai",
             "gpt-4o",
@@ -692,7 +692,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testGitHubCopilotAliasesRouteToUnifiedCopilotBackend() throws Exception {
+    void gitHubCopilotAliasesRouteToUnifiedCopilotBackend() throws Exception {
         for (String alias : new String[] {"github_copilot", "copilot"}) {
             Config config = withProviders(
                 alias,
@@ -710,13 +710,13 @@ class ProviderFactoryTest {
             );
 
             LLMProvider provider = ProviderFactory.create(config);
-            UnifiedBackendProvider unified = assertInstanceOf(UnifiedBackendProvider.class, provider);
-            assertInstanceOf(GitHubCopilotBackend.class, extractUnifiedBackend(unified));
+            BackendProvider unified = assertInstanceOf(BackendProvider.class, provider);
+            assertInstanceOf(GitHubCopilotBackendGenerator.class, extractUnifiedBackend(unified));
         }
     }
 
     @Test
-    void testOpenAiCodexTokenSourceRefreshesAndPersistsCredential() throws Exception {
+    void openAiCodexTokenSourceRefreshesAndPersistsCredential() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-provider-factory-refresh-test");
         Path storePath = dir.resolve("auth.json");
         String previousStore = System.getProperty("jclaw.auth.store");
@@ -772,13 +772,13 @@ class ProviderFactoryTest {
             );
 
             LLMProvider provider = ProviderFactory.create(config);
-            UnifiedBackendProvider unified = assertInstanceOf(UnifiedBackendProvider.class, provider);
-            CodexBackend backend = assertInstanceOf(CodexBackend.class, extractUnifiedBackend(unified));
+            BackendProvider unified = assertInstanceOf(BackendProvider.class, provider);
+            CodexBackendGenerator backend = assertInstanceOf(CodexBackendGenerator.class, extractUnifiedBackend(unified));
 
-            Field sourceField = CodexBackend.class.getDeclaredField("authTokenSource");
+            Field sourceField = CodexBackendGenerator.class.getDeclaredField("authTokenSource");
             sourceField.setAccessible(true);
-            CodexBackend.AuthTokenSource tokenSource = (CodexBackend.AuthTokenSource) sourceField.get(backend);
-            CodexBackend.AuthToken resolved = tokenSource.resolve();
+            CodexBackendGenerator.AuthTokenSource tokenSource = (CodexBackendGenerator.AuthTokenSource) sourceField.get(backend);
+            CodexBackendGenerator.AuthToken resolved = tokenSource.resolve();
 
             assertEquals("refreshed-access-token", resolved.accessToken());
 
@@ -832,7 +832,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testResolveApiBaseDefaultsToNvidiaEndpointWhenUnspecified() throws Exception {
+    void resolveApiBaseDefaultsToNvidiaEndpointWhenUnspecified() throws Exception {
         Method resolveApiBase = ProviderFactory.class.getDeclaredMethod("resolveApiBase", String.class, Config.ProviderInfo.class);
         resolveApiBase.setAccessible(true);
 
@@ -842,7 +842,7 @@ class ProviderFactoryTest {
     }
 
     @Test
-    void testModelHintContainingNvidiaUsesNvidiaProvider() throws Exception {
+    void modelHintContainingNvidiaUsesNvidiaProvider() throws Exception {
         Method resolveByModelHint = ProviderFactory.class.getDeclaredMethod(
             "resolveByModelHint",
             Config.ProvidersConfig.class,
@@ -885,26 +885,20 @@ class ProviderFactoryTest {
         return new Config.ProviderInfo(apiKey, apiBase, authMethod, connectMode);
     }
 
-    private static Object extractUnifiedBackend(UnifiedBackendProvider provider) throws Exception {
-        Field field = UnifiedBackendProvider.class.getDeclaredField("backend");
+    private static Object extractUnifiedBackend(BackendProvider provider) throws Exception {
+        Field field = BackendProvider.class.getDeclaredField("backend");
         field.setAccessible(true);
         return field.get(provider);
     }
 
     private static Proxy extractLangChainProxy(Object provider, URI uri) throws Exception {
-        Object model = readField(provider, "model");
-        Object client = readField(model, "client");
-        Object httpClient = readField(client, "httpClient");
-        Object delegate = readField(httpClient, "delegate");
-        HttpClient jdkClient = assertInstanceOf(HttpClient.class, delegate);
-        ProxySelector selector = jdkClient.proxy().orElse(null);
-        assertNotNull(selector);
-        List<Proxy> selected = selector.select(uri);
-        assertFalse(selected.isEmpty());
-        return selected.getFirst();
+        Object okHttpClient = findOkHttpClient(provider, new HashSet<>());
+        assertNotNull(okHttpClient);
+        Proxy proxy = extractProxy(okHttpClient);
+        return proxy;
     }
 
-    private static Proxy extractCodexBackendProxy(CodexBackend backend) throws Exception {
+    private static Proxy extractCodexBackendProxy(CodexBackendGenerator backend) throws Exception {
         Object httpJsonClient = readField(backend, "httpJsonClient");
         Object okHttpClient = readField(httpJsonClient, "client");
         Method proxyMethod = okHttpClient.getClass().getMethod("proxy");
@@ -915,5 +909,45 @@ class ProviderFactoryTest {
         Field field = target.getClass().getDeclaredField(fieldName);
         field.setAccessible(true);
         return field.get(target);
+    }
+
+    private static Proxy extractProxy(Object okHttpClient) throws Exception {
+        Class<?> cls = okHttpClient.getClass();
+        Method proxyMethod = cls.getMethod("proxy");
+        Object proxy = proxyMethod.invoke(okHttpClient);
+        return (Proxy) proxy;
+    }
+
+    private static Object findOkHttpClient(Object target, Set<Object> visited) throws Exception {
+        if (target == null) {
+            return null;
+        }
+        if (!visited.add(target)) {
+            return null;
+        }
+        Class<?> cls = target.getClass();
+        String name = cls.getName();
+        if ("okhttp3.OkHttpClient".equals(name)) {
+            return target;
+        }
+        // Avoid diving into JDK / core classes to prevent module access errors.
+        if (name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("sun.") || name.startsWith("jdk.")) {
+            return null;
+        }
+        for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                try {
+                    f.setAccessible(true);
+                    Object value = f.get(target);
+                    Object found = findOkHttpClient(value, visited);
+                    if (found != null) {
+                        return found;
+                    }
+                } catch (Exception ignored) {
+                    // skip inaccessible fields
+                }
+            }
+        }
+        return null;
     }
 }

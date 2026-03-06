@@ -8,5 +8,5 @@ public enum PublishFailureReason {
     QUEUE_FULL,
     BUS_CLOSED,
     INTERRUPTED,
-    MARKER_PUBLISH_FAILED;
+    MARKER_PUBLISH_FAILED
 }

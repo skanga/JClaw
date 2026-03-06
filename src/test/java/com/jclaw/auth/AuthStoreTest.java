@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AuthStoreTest {
     @Test
-    void testAuthTokenRoundTrip() throws Exception {
+    void authTokenRoundTrip() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-auth-store-test");
         Path storePath = dir.resolve("auth.json");
 
@@ -40,7 +40,7 @@ class AuthStoreTest {
     }
 
     @Test
-    void testCredentialMetadataRoundTrip() throws Exception {
+    void credentialMetadataRoundTrip() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-auth-store-test");
         Path storePath = dir.resolve("auth.json");
 
@@ -83,7 +83,7 @@ class AuthStoreTest {
     }
 
     @Test
-    void testBackwardCompatibleLoadForLegacyStoreShape() throws Exception {
+    void backwardCompatibleLoadForLegacyStoreShape() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-auth-store-test");
         Path storePath = dir.resolve("auth.json");
 
@@ -123,7 +123,7 @@ class AuthStoreTest {
     }
 
     @Test
-    void testWriteFailureIsNotSwallowed() throws Exception {
+    void writeFailureIsNotSwallowed() throws Exception {
         Path dir = Files.createTempDirectory("jclaw-auth-store-test");
         Path storePath = dir.resolve("read-only-path");
         Files.createDirectory(storePath);
@@ -153,7 +153,39 @@ class AuthStoreTest {
     }
 
     @Test
-    void testCredentialRefreshWindowHelpers() {
+    void permissionHardeningFailureIsNonFatalOnWindows() throws Exception {
+        Path dir = Files.createTempDirectory("jclaw-auth-store-test");
+        Path storePath = dir.resolve("auth.json");
+
+        String previousPath = System.getProperty("jclaw.auth.store");
+        String previousOsName = System.getProperty("os.name");
+        try {
+            System.setProperty("jclaw.auth.store", storePath.toString());
+            System.setProperty("os.name", "Windows 11");
+            assertDoesNotThrow(() -> AuthStore.saveCredential("openai", "test-token", "token"));
+            assertEquals("test-token", AuthStore.loadAccessToken("openai"));
+            assertTrue(Files.exists(storePath));
+        } finally {
+            if (previousPath == null) {
+                System.clearProperty("jclaw.auth.store");
+            } else {
+                System.setProperty("jclaw.auth.store", previousPath);
+            }
+            if (previousOsName == null) {
+                System.clearProperty("os.name");
+            } else {
+                System.setProperty("os.name", previousOsName);
+            }
+
+            if (Files.exists(storePath)) {
+                Files.delete(storePath);
+            }
+            Files.delete(dir);
+        }
+    }
+
+    @Test
+    void credentialRefreshWindowHelpers() {
         AuthStore.AuthCredential noExpiry = new AuthStore.AuthCredential(
             "token",
             "oauth",

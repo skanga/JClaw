@@ -35,7 +35,7 @@ class ExecToolTest {
     }
 
     @Test
-    void testDangerousCommandBlocked(@TempDir Path tempDir) {
+    void dangerousCommandBlocked(@TempDir Path tempDir) {
         ExecTool tool = new ExecTool(tempDir.toString(), true);
         ToolResult result = tool.execute(Map.of("command", "rm -rf /"));
 
@@ -44,7 +44,19 @@ class ExecToolTest {
     }
 
     @Test
-    void testPathTraversalBlockedWhenRestricted(@TempDir Path tempDir) {
+    void powershellCommandBlocked(@TempDir Path tempDir) {
+        ExecTool tool = new ExecTool(tempDir.toString(), true);
+        ToolResult result = tool.execute(Map.of("command", "powershell -Command Get-Date"));
+
+        assertTrue(result.isError());
+        assertTrue(
+            result.forLLM().toLowerCase(Locale.ROOT).contains("not allowed")
+                || result.forLLM().toLowerCase().contains("blocked")
+        );
+    }
+
+    @Test
+    void pathTraversalBlockedWhenRestricted(@TempDir Path tempDir) {
         ExecTool tool = new ExecTool(tempDir.toString(), true);
         ToolResult result = tool.execute(Map.of("command", echoCommand("../outside.txt")));
 
@@ -53,7 +65,7 @@ class ExecToolTest {
     }
 
     @Test
-    void testAbsolutePathOutsideWorkspaceBlockedWhenRestricted(@TempDir Path tempDir) {
+    void absolutePathOutsideWorkspaceBlockedWhenRestricted(@TempDir Path tempDir) {
         Path outside = tempDir.getParent().resolve("outside.txt").toAbsolutePath().normalize();
         ExecTool tool = new ExecTool(tempDir.toString(), true);
         ToolResult result = tool.execute(Map.of("command", "echo " + outside));
@@ -63,7 +75,7 @@ class ExecToolTest {
     }
 
     @Test
-    void testAbsolutePathOutsideWorkspaceBlockedWhenUnrestricted(@TempDir Path tempDir) {
+    void absolutePathOutsideWorkspaceBlockedWhenUnrestricted(@TempDir Path tempDir) {
         Path outside = tempDir.getParent().resolve("outside.txt").toAbsolutePath().normalize();
         ExecTool tool = new ExecTool(tempDir.toString(), false);
         ToolResult result = tool.execute(Map.of("command", echoCommand(outside.toString())));
@@ -73,7 +85,7 @@ class ExecToolTest {
     }
 
     @Test
-    void testUnsupportedCommandBlockedBySchema() {
+    void unsupportedCommandBlockedBySchema() {
         ExecTool tool = new ExecTool("/tmp", true);
         ToolResult result = tool.execute(Map.of("command", "python -c \"print(1)\""));
 
@@ -93,7 +105,17 @@ class ExecToolTest {
     }
 
     @Test
-    void testCancellationBeforeExecution(@TempDir Path tempDir) {
+    @EnabledOnOs(OS.WINDOWS)
+    void testUnsupportedCmdSubcommandIsBlocked(@TempDir Path tempDir) {
+        ExecTool tool = new ExecTool(tempDir.toString(), true);
+        ToolResult result = tool.execute(Map.of("command", "cmd /c whoami"));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase().contains("unsupported cmd subcommand"));
+    }
+
+    @Test
+    void cancellationBeforeExecution(@TempDir Path tempDir) {
         ExecTool tool = new ExecTool(tempDir.toString(), true);
         ExecutionContext context = ExecutionContext.cancellable();
         context.cancel("test cancellation");
@@ -102,6 +124,38 @@ class ExecToolTest {
 
         assertTrue(result.isError());
         assertTrue(result.forLLM().toLowerCase().contains("cancel"));
+    }
+
+    @Test
+    void commandLengthLimitTriggersError(@TempDir Path tempDir) {
+        ExecTool tool = new ExecTool(tempDir.toString(), true);
+        String longArg = "a".repeat(9000);
+        ToolResult result = tool.execute(Map.of("command", "echo " + longArg));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase().contains("too long"));
+    }
+
+    @Test
+    void workingDirValidationBlocksTraversal(@TempDir Path tempDir) {
+        ExecTool tool = new ExecTool(tempDir.toString(), true);
+        ToolResult result = tool.execute(Map.of("command", "echo hi", "working_dir", "../etc"));
+
+        assertTrue(result.isError());
+        String msg = result.forLLM().toLowerCase();
+        assertTrue(msg.contains("outside") || msg.contains("traversal"));
+    }
+
+    @Test
+    void allowedCmdSubcommandDirWorksOnWindows(@TempDir Path tempDir) {
+        if (!isWindows()) {
+            return;
+        }
+        ExecTool tool = new ExecTool(tempDir.toString(), true);
+        ToolResult result = tool.execute(Map.of("command", "cmd /c dir"));
+
+        assertFalse(result.isError());
+        assertTrue(result.forLLM().toLowerCase().contains("volume") || result.forLLM().toLowerCase().contains("dir"));
     }
 
     private static String echoCommand(String payload) {

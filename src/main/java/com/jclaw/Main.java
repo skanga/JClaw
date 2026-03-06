@@ -9,11 +9,15 @@ import com.jclaw.cli.MigrateCommand;
 import com.jclaw.cli.StartupFailureException;
 import com.jclaw.cli.SkillsCommand;
 import com.jclaw.cli.StatusCommand;
+import com.jclaw.util.ConsoleOutputSanitizer;
 import com.jclaw.version.VersionInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Locale;
 
 public class Main {
+    private static final Logger log = LoggerFactory.getLogger(Main.class);
     public static final String VERSION = VersionInfo.version();
 
     public static void main(String[] args) {
@@ -24,6 +28,7 @@ public class Main {
 
         String command = args[0].toLowerCase(Locale.ROOT);
         try {
+            // Route to command-specific handlers after normalizing case for CLI usability.
             switch (command) {
                 case "onboard" -> CommandHandler.onboard();
                 case "agent" -> AgentCommand.run(args);
@@ -33,37 +38,46 @@ public class Main {
                 case "auth" -> AuthCommand.run(args);
                 case "cron" -> CronCommand.run(args);
                 case "skills" -> SkillsCommand.run(args);
-                case "version", "--version", "-v" -> System.out.println("jclaw " + VERSION);
+                case "version", "--version", "-v" -> print("jclaw " + VERSION);
                 default -> {
                     printHelp();
-                    System.err.println("Unknown command: " + args[0]);
+                    throw new IllegalArgumentException("Unknown command: " + args[0]);
                 }
             }
         } catch (IllegalArgumentException e) {
-            System.err.println("Command failed: " + e.getMessage());
+            printErr("Command failed: " + e.getMessage());
         } catch (StartupFailureException e) {
-            System.err.println("Command failed: " + e.getMessage());
+            printErr("Command failed: " + e.getMessage());
+            // Startup failures often wrap root causes; log only non-arg validation errors to avoid duplication.
             if (e.getCause() != null && !(e.getCause() instanceof IllegalArgumentException)) {
-                e.getCause().printStackTrace();
+                log.error("Startup failure", e.getCause());
             }
         } catch (Exception e) {
-            System.err.println("Command failed: " + e.getMessage());
-            e.printStackTrace();
+            printErr("Command failed: " + e.getMessage());
+            log.error("Unhandled command failure", e);
         }
     }
 
     private static void printHelp() {
-        System.out.println("Usage: jclaw <command>");
-        System.out.println();
-        System.out.println("Commands:");
-        System.out.println("  onboard    Initialize JClaw configuration and workspace");
-        System.out.println("  agent      Run one-shot or interactive agent");
-        System.out.println("  gateway    Start gateway + channels + cron + heartbeat");
-        System.out.println("  status     Show status summary");
-        System.out.println("  migrate    Copy config/workspace from another home");
-        System.out.println("  auth       Manage provider auth metadata");
-        System.out.println("  cron       Manage scheduled jobs");
-        System.out.println("  skills     Manage skills (list, install, remove, search, show)");
-        System.out.println("  version    Print version");
+        print("Usage: jclaw <command>");
+        print("");
+        print("Commands:");
+        print("  onboard    Initialize JClaw configuration and workspace");
+        print("  agent      Run one-shot or interactive agent");
+        print("  gateway    Start gateway + channels + cron + heartbeat");
+        print("  status     Show status summary");
+        print("  migrate    Copy config/workspace from another home");
+        print("  auth       Manage provider auth metadata");
+        print("  cron       Manage scheduled jobs");
+        print("  skills     Manage skills (list, install, remove, search, show)");
+        print("  version    Print version");
+    }
+
+    private static void print(String message) {
+        System.out.println(ConsoleOutputSanitizer.sanitize(message));
+    }
+
+    private static void printErr(String message) {
+        System.err.println(ConsoleOutputSanitizer.sanitize(message));
     }
 }

@@ -4,6 +4,7 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
 import com.jclaw.tools.ToolResult;
+import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessageType;
@@ -26,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProviderToolCallingTest {
 
     @Test
-    void testOpenAIProviderReturnsToolCallsFromModelResponse() {
+    void openAIProviderReturnsToolCallsFromModelResponse() {
         CapturingChatModel model = new CapturingChatModel(toolCallResponse());
         OpenAICompatibleProvider provider = new OpenAICompatibleProvider("openai", model);
 
@@ -49,7 +50,7 @@ class ProviderToolCallingTest {
     }
 
     @Test
-    void testAnthropicProviderReturnsToolCallsFromModelResponse() {
+    void anthropicProviderReturnsToolCallsFromModelResponse() {
         CapturingChatModel model = new CapturingChatModel(toolCallResponse());
         AnthropicProvider provider = new AnthropicProvider(model);
 
@@ -69,7 +70,7 @@ class ProviderToolCallingTest {
     }
 
     @Test
-    void testProviderConvertsStoredAssistantToolCallsAndToolResults() {
+    void providerConvertsStoredAssistantToolCallsAndToolResults() {
         CapturingChatModel model = new CapturingChatModel(finalTextResponse("Done"));
         OpenAICompatibleProvider provider = new OpenAICompatibleProvider("openai", model);
 
@@ -104,7 +105,7 @@ class ProviderToolCallingTest {
     }
 
     @Test
-    void testOpenAIProviderReturnsErrorStopReasonWhenModelThrows() {
+    void openAIProviderReturnsErrorStopReasonWhenModelThrows() {
         ChatModel failingModel = new FailingChatModel("upstream timeout");
         OpenAICompatibleProvider provider = new OpenAICompatibleProvider("openai", failingModel);
 
@@ -119,7 +120,7 @@ class ProviderToolCallingTest {
     }
 
     @Test
-    void testAnthropicProviderReturnsErrorStopReasonWhenModelThrows() {
+    void anthropicProviderReturnsErrorStopReasonWhenModelThrows() {
         ChatModel failingModel = new FailingChatModel("model unavailable");
         AnthropicProvider provider = new AnthropicProvider(failingModel);
 
@@ -134,7 +135,7 @@ class ProviderToolCallingTest {
     }
 
     @Test
-    void testOpenAIProviderHonorsContextDeadlineCancellation() {
+    void openAIProviderHonorsContextDeadlineCancellation() {
         ChatModel slowModel = new SlowChatModel(10_000);
         OpenAICompatibleProvider provider = new OpenAICompatibleProvider("openai", slowModel);
 
@@ -147,6 +148,25 @@ class ProviderToolCallingTest {
         assertEquals("error", response.stopReason());
         assertTrue(response.toolCalls().isEmpty());
         assertTrue(response.content().toLowerCase().contains("cancel"));
+    }
+
+    @Test
+    void openAIProviderRetriesTransientHttpErrors() {
+        ScriptedChatModel model = new ScriptedChatModel(
+            new HttpException(429, "rate limited"),
+            new HttpException(502, "provider unavailable"),
+            finalTextResponse("retry worked")
+        );
+        OpenAICompatibleProvider provider = new OpenAICompatibleProvider("openai", model);
+
+        LLMProvider.LLMResponse response = provider.generate(
+            List.of(new Message("user", "hello")),
+            List.of()
+        );
+
+        assertEquals("retry worked", response.content());
+        assertEquals("end_turn", response.stopReason());
+        assertEquals(3, model.callCount());
     }
 
     private static ChatResponse toolCallResponse() {
@@ -250,6 +270,33 @@ class ProviderToolCallingTest {
                 throw new RuntimeException("interrupted");
             }
             return finalTextResponse("late response");
+        }
+    }
+
+    private static class ScriptedChatModel implements ChatModel {
+        private final java.util.List<Object> responses;
+        private int callIndex;
+
+        private ScriptedChatModel(Object... responses) {
+            this.responses = List.of(responses);
+        }
+
+        @Override
+        public ChatResponse chat(ChatRequest request) {
+            if (callIndex < responses.size()) {
+                Object response = responses.get(callIndex++);
+                if (response instanceof RuntimeException exception) {
+                    throw exception;
+                }
+                if (response instanceof ChatResponse chatResponse) {
+                    return chatResponse;
+                }
+            }
+            throw new IllegalStateException("No response configured for call " + (callIndex + 1));
+        }
+
+        private int callCount() {
+            return callIndex;
         }
     }
 }

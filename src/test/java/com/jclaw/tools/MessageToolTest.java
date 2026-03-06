@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class MessageToolTest {
 
     @Test
-    void testMessageToolSendsViaCallback() {
+    void messageToolSendsViaCallback() {
         MessageTool tool = new MessageTool();
         AtomicReference<String> sent = new AtomicReference<>();
         tool.setSendCallback((channel, chatId, content) ->
@@ -32,7 +32,7 @@ class MessageToolTest {
     }
 
     @Test
-    void testMessageToolRequiresConfiguredSender() {
+    void messageToolRequiresConfiguredSender() {
         MessageTool tool = new MessageTool();
         tool.setContext("telegram", "12345");
 
@@ -43,7 +43,7 @@ class MessageToolTest {
     }
 
     @Test
-    void testMessageToolRequiresTarget() {
+    void messageToolRequiresTarget() {
         MessageTool tool = new MessageTool();
         tool.setSendCallback((channel, chatId, content) -> {});
 
@@ -54,7 +54,7 @@ class MessageToolTest {
     }
 
     @Test
-    void testThreadLocalContextIsolationAcrossThreads() throws Exception {
+    void threadLocalContextIsolationAcrossThreads() throws Exception {
         MessageTool tool = new MessageTool();
         ConcurrentHashMap<String, String> sentByContent = new ConcurrentHashMap<>();
         tool.setSendCallback((channel, chatId, content) ->

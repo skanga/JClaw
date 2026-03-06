@@ -1,11 +1,68 @@
-<configuration>
-    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+<configuration scan="false" debug="false">
+    <statusListener class="ch.qos.logback.core.status.NopStatusListener" />
+    <property name="LOG_DIR" value="${JCLAW_LOG_DIR:-${user.home}/.jclaw/logs}"/>
+    <property name="LOG_LEVEL" value="${JCLAW_LOG_LEVEL:-INFO}"/>
+    <property name="LOG_FILE" value="${LOG_DIR}/jclaw.log"/>
+    <property name="JCLAW_CONSOLE_LEVEL" value="${JCLAW_CONSOLE_LEVEL:-ERROR}"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>${JCLAW_CONSOLE_LEVEL}</level>
+        </filter>
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>
+                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}%n
+            </pattern>
         </encoder>
     </appender>
 
-    <root level="INFO">
-        <appender-ref ref="STDOUT" />
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_FILE}</file>
+        <append>true</append>
+        <createParentDirectories>true</createParentDirectories>
+        <encoder>
+            <pattern>
+                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} %X{sessionKey} %X{callId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}%n%replace(%ex){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}
+            </pattern>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/jclaw.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>3GB</totalSizeCap>
+            <cleanHistoryOnStart>false</cleanHistoryOnStart>
+        </rollingPolicy>
+    </appender>
+
+    <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>4096</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>true</neverBlock>
+        <includeCallerData>false</includeCallerData>
+        <appender-ref ref="FILE"/>
+    </appender>
+
+    <logger name="org.jline" level="WARN" />
+    <logger name="io.javalin" level="WARN" />
+    <logger name="io.javalin.http" level="WARN" />
+    <logger name="org.eclipse.jetty" level="WARN" />
+    <logger name="io.netty" level="WARN" />
+    <logger name="com.squareup.okhttp3" level="WARN" />
+    <logger name="net.dv8tion.jda" level="WARN" />
+    <logger name="com.slack.api" level="WARN" />
+    <logger name="com.telegram" level="WARN" />
+    <logger name="org.telegram" level="WARN" />
+
+    <logger name="com.jclaw.tools" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw.runtime" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw.config" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw.auth" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw.cli" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw.heartbeat" level="${LOG_LEVEL}" />
+    <logger name="com.jclaw" level="${LOG_LEVEL}" />
+
+    <root level="${LOG_LEVEL}">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="ASYNC_FILE"/>
     </root>
 </configuration>

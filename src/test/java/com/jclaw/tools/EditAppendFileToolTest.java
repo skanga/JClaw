@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class EditAppendFileToolTest {
 
     @Test
-    void testEditFileSuccess(@TempDir Path tempDir) throws Exception {
+    void editFileSuccess(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path file = workspace.resolve("test.txt");
@@ -32,7 +32,7 @@ class EditAppendFileToolTest {
     }
 
     @Test
-    void testEditFileRequiresUniqueOldText(@TempDir Path tempDir) throws Exception {
+    void editFileRequiresUniqueOldText(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path file = workspace.resolve("test.txt");
@@ -50,7 +50,7 @@ class EditAppendFileToolTest {
     }
 
     @Test
-    void testEditFileBlocksOutsideWorkspace(@TempDir Path tempDir) throws Exception {
+    void editFileBlocksOutsideWorkspace(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path outside = tempDir.resolve("outside.txt");
@@ -68,7 +68,7 @@ class EditAppendFileToolTest {
     }
 
     @Test
-    void testEditFileRejectsAbsolutePath(@TempDir Path tempDir) {
+    void editFileRejectsAbsolutePath(@TempDir Path tempDir) {
         Path workspace = tempDir.resolve("workspace");
         assertDoesNotThrow(() -> Files.createDirectories(workspace));
 
@@ -85,7 +85,7 @@ class EditAppendFileToolTest {
     }
 
     @Test
-    void testAppendFileSuccess(@TempDir Path tempDir) throws Exception {
+    void appendFileSuccess(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path file = workspace.resolve("log.txt");
@@ -103,7 +103,7 @@ class EditAppendFileToolTest {
     }
 
     @Test
-    void testAppendFileRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
+    void appendFileRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path absolute = workspace.resolve("forbidden.txt").toAbsolutePath();

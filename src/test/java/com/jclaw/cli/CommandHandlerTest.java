@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CommandHandlerTest {
     @Test
-    void testOnboardCreatesDefaultConfigAndWorkspace(@TempDir Path homeDir) throws Exception {
+    void onboardCreatesDefaultConfigAndWorkspace(@TempDir Path homeDir) throws Exception {
         runWithHome(homeDir, null, out -> {
             CommandHandler.onboard();
 
@@ -36,7 +36,7 @@ class CommandHandlerTest {
     }
 
     @Test
-    void testOnboardFallsBackToEmptyWorkspaceWhenTemplatesMissing(@TempDir Path homeDir) throws Exception {
+    void onboardFallsBackToEmptyWorkspaceWhenTemplatesMissing(@TempDir Path homeDir) throws Exception {
         Path emptyWorkspaceSource = homeDir.resolve("empty-user-dir");
         Files.createDirectories(emptyWorkspaceSource);
 
@@ -55,7 +55,7 @@ class CommandHandlerTest {
     }
 
     @Test
-    void testOnboardAbortsWhenExistingConfigNotOverwritten(@TempDir Path homeDir) throws Exception {
+    void onboardAbortsWhenExistingConfigNotOverwritten(@TempDir Path homeDir) throws Exception {
         Path configPath = homeDir.resolve(".jclaw/config.json");
         Files.createDirectories(configPath.getParent());
         String priorBody = "{ \"agents\": {\"defaults\": {\"workspace\": \"~/.jclaw/workspace\",\"provider\":\"anthropic\",\"model\":\"claude\",\"max_tokens\":8192,\"max_tool_iterations\":20,\"temperature\":0.7,\"restrict_to_workspace\":true}}}";
@@ -73,7 +73,7 @@ class CommandHandlerTest {
     }
 
     @Test
-    void testOnboardOverwritesWhenUserConfirms(@TempDir Path homeDir) throws Exception {
+    void onboardOverwritesWhenUserConfirms(@TempDir Path homeDir) throws Exception {
         Path configPath = homeDir.resolve(".jclaw/config.json");
         Files.createDirectories(configPath.getParent());
         String priorBody = "{ \"agents\": {\"defaults\": {\"workspace\": \"~/.jclaw/old\",\"provider\":\"anthropic\",\"model\":\"claude\",\"max_tokens\":1,\"max_tool_iterations\":1,\"temperature\":0.1,\"restrict_to_workspace\":true}}}";

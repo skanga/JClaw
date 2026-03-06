@@ -8,13 +8,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MessageBusTest {
     @Test
-    void testMessageBusCreation() {
+    void messageBusCreation() {
         MessageBus bus = new MessageBus();
         assertNotNull(bus);
     }
 
     @Test
-    void testPublishAndConsumeInbound() throws Exception {
+    void publishAndConsumeInbound() throws Exception {
         MessageBus bus = new MessageBus();
 
         InboundMessage msg = new InboundMessage(
@@ -36,7 +36,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testPublishAndConsumeOutbound() throws Exception {
+    void publishAndConsumeOutbound() throws Exception {
         MessageBus bus = new MessageBus();
 
         OutboundMessage msg = new OutboundMessage("telegram", "chat456", "Response!", null);
@@ -50,7 +50,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testRegisterHandler() {
+    void registerHandler() {
         MessageBus bus = new MessageBus();
 
         MessageHandler handler = msg -> {
@@ -65,7 +65,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testPublishInboundDropsWhenFull() {
+    void publishInboundDropsWhenFull() {
         MessageBus bus = new MessageBus(1, 10);
 
         InboundMessage first = new InboundMessage("telegram", "user1", "chat1", "first", null, "session1", null);
@@ -77,7 +77,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testPublishOutboundDropsWhenFull() {
+    void publishOutboundDropsWhenFull() {
         MessageBus bus = new MessageBus(10, 1);
 
         OutboundMessage first = new OutboundMessage("telegram", "chat1", "first", null);
@@ -89,7 +89,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testPublishInboundThrowsWhenFull() {
+    void publishInboundThrowsWhenFull() {
         MessageBus bus = new MessageBus(1, 10);
 
         InboundMessage first = new InboundMessage("telegram", "user1", "chat1", "first", null, "session1", null);
@@ -103,7 +103,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testPublishOutboundThrowsWhenFull() {
+    void publishOutboundThrowsWhenFull() {
         MessageBus bus = new MessageBus(10, 1);
 
         OutboundMessage first = new OutboundMessage("telegram", "chat1", "first", null);
@@ -117,7 +117,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testClosePreventsPublishing() {
+    void closePreventsPublishing() {
         MessageBus bus = new MessageBus();
 
         bus.close();
@@ -130,7 +130,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testCloseMarksBusClosed() {
+    void closeMarksBusClosed() {
         MessageBus bus = new MessageBus();
 
         assertFalse(bus.isClosed());
@@ -139,7 +139,7 @@ class MessageBusTest {
     }
 
     @Test
-    void testConsumeReturnsNullAfterClose() throws Exception {
+    void consumeReturnsNullAfterClose() throws Exception {
         MessageBus bus = new MessageBus();
 
         bus.close();

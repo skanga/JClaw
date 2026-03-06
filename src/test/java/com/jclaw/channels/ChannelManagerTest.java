@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ChannelManagerTest {
     @Test
-    void testInitializeChannelsNoConfiguredChannelsIsNoOp() {
+    void initializeChannelsNoConfiguredChannelsIsNoOp() {
         Config base = ConfigLoader.createDefault();
         Config config = base;
 
@@ -28,7 +28,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testInitializeChannelsRequiresEnabledChannelCredentials(@TempDir Path tempDir) {
+    void initializeChannelsRequiresEnabledChannelCredentials(@TempDir Path tempDir) {
         Config base = ConfigLoader.createDefault();
         Config config = base.withChannels(new Config.ChannelsConfig(
             new Config.TelegramConfig(true, "", null, null),
@@ -45,7 +45,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testInitializeChannelsFailureDoesNotRegisterAnyChannel() {
+    void initializeChannelsFailureDoesNotRegisterAnyChannel() {
         Config base = ConfigLoader.createDefault();
         Config config = base.withChannels(new Config.ChannelsConfig(
             new Config.TelegramConfig(true, "bot-token", null, null),
@@ -62,7 +62,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testInitializeChannelsWithInvalidProxySurfacesMessage() throws Exception {
+    void initializeChannelsWithInvalidProxySurfacesMessage() throws Exception {
         Config base = ConfigLoader.createDefault();
         Config config = base.withChannels(new Config.ChannelsConfig(
             new Config.TelegramConfig(true, "bot-token", "unsupported://127.0.0.1:8080", null),
@@ -79,7 +79,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testStartAndStopAllChannelLifecycle() {
+    void startAndStopAllChannelLifecycle() {
         Config config = ConfigLoader.createDefault();
         ChannelManager manager = new ChannelManager(config, new MessageBus());
         CountingChannel channel = new CountingChannel(true);
@@ -96,7 +96,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testStartAllHonorsCancelledContext() {
+    void startAllHonorsCancelledContext() {
         Config config = ConfigLoader.createDefault();
         ChannelManager manager = new ChannelManager(config, new MessageBus());
         manager.registerChannel("test", new ThrowingStartChannel());
@@ -109,7 +109,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testDispatchOutboundRequiresKnownRunningChannel() throws Exception {
+    void dispatchOutboundRequiresKnownRunningChannel() throws Exception {
         Config config = ConfigLoader.createDefault();
         MessageBus bus = new MessageBus();
         ChannelManager manager = new ChannelManager(config, bus);
@@ -129,7 +129,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testStartAllRollsBackStartedChannels() {
+    void startAllRollsBackStartedChannels() {
         Config config = ConfigLoader.createDefault();
         MessageBus bus = new MessageBus();
         ChannelManager manager = new ChannelManager(config, bus);
@@ -145,7 +145,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testDispatchOutboundSupportsRegisteredChannel() {
+    void dispatchOutboundSupportsRegisteredChannel() {
         Config config = ConfigLoader.createDefault();
         MessageBus bus = new MessageBus();
         ChannelManager manager = new ChannelManager(config, bus);
@@ -158,7 +158,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testStopAllContinuesWhenChannelFails() throws Exception {
+    void stopAllContinuesWhenChannelFails() throws Exception {
         Config config = ConfigLoader.createDefault();
         ChannelManager manager = new ChannelManager(config, new MessageBus());
         manager.registerChannel("ok", new CountingChannel(false));
@@ -171,7 +171,7 @@ class ChannelManagerTest {
     }
 
     @Test
-    void testGetChannelReturnsRegisteredChannel() {
+    void getChannelReturnsRegisteredChannel() {
         Config config = ConfigLoader.createDefault();
         ChannelManager manager = new ChannelManager(config, new MessageBus());
         CountingChannel channel = new CountingChannel(false);

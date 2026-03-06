@@ -92,7 +92,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testRegisterAndGetTool() {
+    void registerAndGetTool() {
         ToolRegistry registry = new ToolRegistry();
         Tool mockTool = new Tool() {
             @Override
@@ -122,7 +122,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testToolResultTypes() {
+    void toolResultTypes() {
         ToolResult success = ToolResult.success("data");
         assertFalse(success.isError());
         assertEquals("data", success.forLLM());
@@ -133,7 +133,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testExecuteWithContextInjectsContextIntoContextualTool() {
+    void executeWithContextInjectsContextIntoContextualTool() {
         ToolRegistry registry = new ToolRegistry();
         ContextualCaptureTool tool = new ContextualCaptureTool("ctx_tool", ToolResult.success("ok"), false);
         registry.register(tool);
@@ -152,7 +152,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testExecuteWithContextSkipsContextWhenMetadataMissing() {
+    void executeWithContextSkipsContextWhenMetadataMissing() {
         ToolRegistry registry = new ToolRegistry();
         ContextualCaptureTool tool = new ContextualCaptureTool("skip_ctx_tool", ToolResult.success("ok"), false);
         registry.register(tool);
@@ -170,7 +170,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testExecuteWithContextReturnsErrorWhenToolThrows() {
+    void executeWithContextReturnsErrorWhenToolThrows() {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ContextualCaptureTool("error_tool", null, true));
 
@@ -188,7 +188,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testExecuteWithContextReturnsErrorWhenToolMissing() {
+    void executeWithContextReturnsErrorWhenToolMissing() {
         ToolRegistry registry = new ToolRegistry();
 
         ToolResult result = registry.executeWithContext(
@@ -204,7 +204,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testCountListAndAllTools() {
+    void countListAndAllTools() {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ContextualCaptureTool("first", ToolResult.success("first"), false));
         registry.register(new ContextualCaptureTool("second", ToolResult.success("second"), false));
@@ -215,7 +215,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testGetSummaries() {
+    void getSummaries() {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ContextualCaptureTool("one", ToolResult.success("first"), false));
         registry.register(new ContextualCaptureTool("two", ToolResult.success("second"), false));
@@ -226,7 +226,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testToolListingIsDeterministic() {
+    void toolListingIsDeterministic() {
         ToolRegistry registry = new ToolRegistry();
         registry.register(new ContextualCaptureTool("zebra", ToolResult.success("z"), false));
         registry.register(new ContextualCaptureTool("alpha", ToolResult.success("a"), false));
@@ -240,7 +240,7 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testExecuteWithContextHandlesNullMapAsEmpty() {
+    void executeWithContextHandlesNullMapAsEmpty() {
         ToolRegistry registry = new ToolRegistry();
         ArgsCaptureTool tool = new ArgsCaptureTool();
         registry.register(tool);
@@ -252,17 +252,22 @@ class ToolRegistryTest {
     }
 
     @Test
-    void testTruncateArgsProducesSummary() throws Exception {
-        var method = ToolRegistry.class.getDeclaredMethod("truncateArgs", Map.class);
+    void sanitizeArgsForLogTruncatesLargeInputs() throws Exception {
+        var method = ToolRegistry.class.getDeclaredMethod("sanitizeArgsForLog", Map.class);
         method.setAccessible(true);
 
         @SuppressWarnings("unchecked")
         String empty = (String) method.invoke(null, (Object) Map.of());
         assertEquals("{}", empty);
 
-        String longPayload = "x".repeat(200);
-        String truncated = (String) method.invoke(null, (Object) Map.of("payload", longPayload));
-        assertTrue(truncated.startsWith("{payload="));
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 4; i++) {
+            payload.put("payload_" + i, "x".repeat(300));
+        }
+
+        String truncated = (String) method.invoke(null, (Object) payload);
+        assertTrue(truncated.startsWith("{payload_0="));
         assertTrue(truncated.endsWith("..."));
+        assertTrue(truncated.length() <= 503);
     }
 }

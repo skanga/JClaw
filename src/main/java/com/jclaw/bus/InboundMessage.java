@@ -13,5 +13,18 @@ public record InboundMessage(
     String content,
     Map<String, Object> metadata,
     String sessionKey,
-    List<String> media
-) {}
+    List<String> media,
+    String requestId
+) {
+    public InboundMessage(
+        String channel,
+        String senderId,
+        String chatId,
+        String content,
+        Map<String, Object> metadata,
+        String sessionKey,
+        List<String> media
+    ) {
+        this(channel, senderId, chatId, content, metadata, sessionKey, media, null);
+    }
+}

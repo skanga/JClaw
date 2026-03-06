@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SkillsLoaderTest {
 
     @Test
-    void testSkillsLoaderCreation(@TempDir Path tempDir) {
+    void skillsLoaderCreation(@TempDir Path tempDir) {
         SkillsLoader loader = new SkillsLoader(
             tempDir.toString(),
             tempDir.resolve("global").toString(),
@@ -22,7 +22,7 @@ class SkillsLoaderTest {
     }
 
     @Test
-    void testListSkillsEmpty(@TempDir Path tempDir) {
+    void listSkillsEmpty(@TempDir Path tempDir) {
         SkillsLoader loader = new SkillsLoader(
             tempDir.toString(),
             tempDir.resolve("global").toString(),
@@ -34,7 +34,7 @@ class SkillsLoaderTest {
     }
 
     @Test
-    void testListSkillsFromWorkspace(@TempDir Path tempDir) throws Exception {
+    void listSkillsFromWorkspace(@TempDir Path tempDir) throws Exception {
         // Create workspace skill
         Path skillDir = tempDir.resolve("skills").resolve("test-skill");
         Files.createDirectories(skillDir);
@@ -66,7 +66,7 @@ class SkillsLoaderTest {
     }
 
     @Test
-    void testLoadSkill(@TempDir Path tempDir) throws Exception {
+    void loadSkill(@TempDir Path tempDir) throws Exception {
         Path skillDir = tempDir.resolve("skills").resolve("github");
         Files.createDirectories(skillDir);
 
@@ -92,7 +92,7 @@ class SkillsLoaderTest {
     }
 
     @Test
-    void testSkillPriority(@TempDir Path tempDir) throws Exception {
+    void skillPriority(@TempDir Path tempDir) throws Exception {
         // Create workspace skill
         Path workspaceSkill = tempDir.resolve("skills").resolve("test");
         Files.createDirectories(workspaceSkill);
@@ -123,7 +123,7 @@ class SkillsLoaderTest {
     }
 
     @Test
-    void testBuildSkillsSummary(@TempDir Path tempDir) throws Exception {
+    void buildSkillsSummary(@TempDir Path tempDir) throws Exception {
         Path skillDir = tempDir.resolve("skills").resolve("weather");
         Files.createDirectories(skillDir);
 

@@ -4,11 +4,11 @@ package com.jclaw.providers;
 import com.jclaw.auth.AuthStore;
 import com.jclaw.auth.OpenAIOAuthService;
 import com.jclaw.config.Config;
-import com.jclaw.providers.backends.ClaudeCodeBackend;
-import com.jclaw.providers.backends.CodexBackend;
-import com.jclaw.providers.backends.GitHubCopilotBackend;
+import com.jclaw.providers.backends.ClaudeCodeBackendGenerator;
+import com.jclaw.providers.backends.CodexBackendGenerator;
+import com.jclaw.providers.backends.GitHubCopilotBackendGenerator;
 import com.jclaw.providers.backends.http.HttpJsonClient;
-import com.jclaw.providers.unified.UnifiedBackendProvider;
+import com.jclaw.providers.common.BackendProvider;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -53,7 +53,7 @@ public class ProviderFactory {
     private static final Object OPENAI_TOKEN_SOURCE_LOCK = new Object();
 
     public static void shutdownExecutors() {
-        UnifiedBackendProvider.shutdownExecutor();
+        BackendProvider.shutdownExecutor();
         LangChainProviderSupport.shutdownExecutor();
         HttpJsonClient.shutdownExecutor();
     }
@@ -64,11 +64,13 @@ public class ProviderFactory {
         int maxTokens = config.agents().defaults().maxTokens();
         double temperature = config.agents().defaults().temperature();
 
+        // Alias checks happen first because these backends require custom generators and
+        // bypass the normal OpenAI-compatible provider path.
         if (isClaudeCodeAlias(provider)) {
             String selectedModel = hasText(model) ? model : CLAUDE_CODE_DEFAULT_MODEL;
             boolean allowDangerousPermissions = providersAllowsDangerousPermissions(config.providers());
-            return new UnifiedBackendProvider(
-                new ClaudeCodeBackend(config.workspacePath(), allowDangerousPermissions),
+            return new BackendProvider(
+                new ClaudeCodeBackendGenerator(config.workspacePath(), allowDangerousPermissions),
                 selectedModel,
                 backendOptions(maxTokens, temperature)
             );
@@ -82,8 +84,8 @@ public class ProviderFactory {
                 ? providerConnectMode(copilot)
                 : GITHUB_COPILOT_DEFAULT_CONNECT_MODE;
 
-            return new UnifiedBackendProvider(
-                new GitHubCopilotBackend(apiBase, connectMode, selectedModel),
+            return new BackendProvider(
+                new GitHubCopilotBackendGenerator(apiBase, connectMode, selectedModel),
                 selectedModel,
                 backendOptions(maxTokens, temperature)
             );
@@ -126,9 +128,9 @@ public class ProviderFactory {
             String token = credential.accessToken();
             String accountId = credential.accountId();
             String apiBase = hasText(providerApiBase(openaiInfo)) ? providerApiBase(openaiInfo) : CODEX_DEFAULT_BASE;
-            CodexBackend.AuthTokenSource tokenSource = createOpenAiCodexTokenSource();
-            return new UnifiedBackendProvider(
-                new CodexBackend(apiBase, token, accountId, tokenSource, new HttpJsonClient(providerProxy(openaiInfo))),
+            CodexBackendGenerator.AuthTokenSource tokenSource = createOpenAiCodexTokenSource(openaiInfo);
+            return new BackendProvider(
+                new CodexBackendGenerator(apiBase, token, accountId, tokenSource, new HttpJsonClient(providerProxy(openaiInfo))),
                 resolved.model(),
                 backendOptions(maxTokens, temperature)
             );
@@ -174,6 +176,8 @@ public class ProviderFactory {
             throw new IllegalArgumentException(describeExplicitProviderError(providers, explicitProvider));
         }
 
+        // Model-first resolution only applies when no explicit provider is set.
+        // This supports shorthand usage like "gpt-4o" or "claude-opus".
         ResolvedProvider byModel = resolveByModelHint(providers, requestedModel);
         if (byModel != null) {
             return byModel;
@@ -256,6 +260,8 @@ public class ProviderFactory {
         }
 
         String credential = providerCredential(provider, providerInfo);
+        // Most providers require an API key; vllm is exception-driven and only
+        // needs a base URL, so its validation is intentionally looser.
         if (!"vllm".equals(provider) && !hasText(credential)) {
             return null;
         }
@@ -419,7 +425,9 @@ public class ProviderFactory {
         };
     }
 
-    private static CodexBackend.AuthTokenSource createOpenAiCodexTokenSource() {
+    private static CodexBackendGenerator.AuthTokenSource createOpenAiCodexTokenSource(
+        Config.ProviderInfo openaiInfo
+    ) {
         return () -> {
             synchronized (OPENAI_TOKEN_SOURCE_LOCK) {
                 AuthStore.AuthCredential credential = AuthStore.loadCredential("openai");
@@ -432,7 +440,9 @@ public class ProviderFactory {
                 if ("oauth".equals(normalize(credential.authMethod()))
                     && credential.needsRefresh()
                     && hasText(credential.refreshToken())) {
-                    OpenAIOAuthService oauthService = new OpenAIOAuthService();
+                    OpenAIOAuthService oauthService = new OpenAIOAuthService(
+                        OpenAIOAuthService.openAIOAuthConfig(openaiInfo)
+                    );
                     AuthStore.AuthCredential refreshed = oauthService.refreshAccessToken(credential);
                     AuthStore.saveCredential("openai", refreshed);
                     credential = refreshed;
@@ -445,7 +455,7 @@ public class ProviderFactory {
                         "No OpenAI token found. Run `jclaw auth login --provider openai`."
                     );
                 }
-                return new CodexBackend.AuthToken(token, accountId);
+                return new CodexBackendGenerator.AuthToken(token, accountId);
             }
         };
     }

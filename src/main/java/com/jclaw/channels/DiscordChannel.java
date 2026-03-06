@@ -5,6 +5,7 @@ import com.jclaw.bus.MessagePublishException;
 import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
+import com.jclaw.util.RequestIds;
 import com.jclaw.voice.GroqTranscriber;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
@@ -146,9 +147,9 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
                     if (localPath != null) {
                         localMediaPaths.add(localPath);
                     }
-                    appendLine(attachmentNotes, transcribeDiscordAudio(localPath, attachment.getFileName()));
+                    ChannelAttachmentUtils.appendLine(attachmentNotes, transcribeDiscordAudio(localPath, attachment.getFileName()));
                 } else {
-                    appendLine(attachmentNotes, "[attachment: " + attachment.getUrl() + "]");
+                    ChannelAttachmentUtils.appendLine(attachmentNotes, "[attachment: " + attachment.getUrl() + "]");
                 }
             }
 
@@ -156,8 +157,8 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
                 metadata.put("local_media_paths", localMediaPaths);
             }
 
-            if (attachmentNotes.length() > 0) {
-                content = appendContent(content, attachmentNotes.toString());
+            if (!attachmentNotes.isEmpty()) {
+                content = ChannelAttachmentUtils.appendContentLine(content, attachmentNotes.toString());
             } else if (content.isEmpty()) {
                 content = "[" + attachments.size() + " attachment(s)]";
             }
@@ -185,29 +186,38 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
             content,
             metadata.isEmpty() ? null : metadata,
             "discord:" + channelId,
-            null
+            null,
+            RequestIds.newId()
         );
 
         try {
             messageBus.publishInboundOrThrow(inbound);
         } catch (MessagePublishException e) {
-            log.warn("Dropping Discord message due to full queue: chatId={}", channelId);
-            sendMessageFailure(channelId);
-            return;
+            InboundQueuePolicy.notifyInboundQueueRejected(
+                log,
+                "discord",
+                channelId,
+                InboundQueuePolicy.DISCORD_BUSY_MESSAGE,
+                () -> sendMessageFailure(channelId, InboundQueuePolicy.DISCORD_BUSY_MESSAGE)
+            );
         }
     }
 
-    private void sendMessageFailure(String channelId) {
+    private void sendMessageFailure(String channelId, String message) {
         try {
             MessageChannel channel = jda.getChannelById(MessageChannel.class, channelId);
             if (channel == null) {
                 return;
             }
-            channel.sendMessage("JClaw is currently busy. Please try again in a moment.")
+            channel.sendMessage(InboundQueuePolicy.formatBusyMessage(message))
                 .queue();
         } catch (Exception e) {
             log.debug("Failed to send Discord queue saturation notice", e);
         }
+    }
+
+    private void sendMessageFailure(String channelId) {
+        sendMessageFailure(channelId, InboundQueuePolicy.DISCORD_BUSY_MESSAGE);
     }
 
     @Override
@@ -393,24 +403,6 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
         return value != null ? value.toString() : null;
     }
 
-    void appendLine(StringBuilder builder, String line) {
-        if (line == null || line.isBlank()) {
-            return;
-        }
-        if (builder.length() > 0) {
-            builder.append('\n');
-        }
-        builder.append(line);
-    }
-
-    String appendContent(String content, String suffix) {
-        String base = content == null ? "" : content;
-        if (base.isBlank()) {
-            return suffix;
-        }
-        return base + "\n" + suffix;
-    }
-
     boolean isAudioAttachment(Message.Attachment attachment) {
         if (attachment == null) {
             return false;
@@ -432,33 +424,29 @@ public class DiscordChannel extends AbstractChannel implements TranscriberAwareC
     }
 
     String transcribeDiscordAudio(String localPath, String fileName) {
-        String label = fileName == null || fileName.isBlank() ? "audio" : fileName;
-        if (localPath == null || localPath.isBlank()) {
-            return "[audio: " + label + "]";
-        }
-        GroqTranscriber current = transcriber;
-        if (current == null || !current.isAvailable()) {
-            return "[audio: " + label + "]";
-        }
-        try {
-            GroqTranscriber.TranscriptionResult result = current.transcribe(localPath);
-            String text = result.text();
-            if (text == null || text.isBlank()) {
-                return "[audio: " + label + "]";
+        return ChannelAttachmentUtils.transcribeAudio(
+            transcriber,
+            localPath,
+            fileName,
+            "[audio: %s]",
+            "[audio transcription: %s]",
+            "[audio: %s (transcription failed)]",
+            (label, error) -> {
+                String detail = error.getMessage() != null && !error.getMessage().isBlank()
+                    ? error.getMessage()
+                    : error.getClass().getSimpleName();
+                log.error("Discord audio transcription failed for {}: {}", label, detail);
+                log.debug("Discord audio transcription failure details for {}", label, error);
             }
-            return "[audio transcription: " + text + "]";
-        } catch (Exception e) {
-            String detail = e.getMessage() != null && !e.getMessage().isBlank()
-                ? e.getMessage()
-                : e.getClass().getSimpleName();
-            log.error("Discord audio transcription failed for {}: {}", label, detail);
-            log.debug("Discord audio transcription failure details for {}", label, e);
-            return "[audio: " + label + " (transcription failed)]";
-        }
+        );
     }
 
     String extensionFromFilename(String fileName, String fallback) {
         return ChannelAttachmentUtils.extensionFromFilename(fileName, fallback);
     }
 
+    // Test seam
+    void setJdaForTests(JDA jda) {
+        this.jda = jda;
+    }
 }

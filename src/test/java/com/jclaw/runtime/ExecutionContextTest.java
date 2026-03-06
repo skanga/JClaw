@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExecutionContextTest {
 
     @Test
-    void testParentCancellationPropagatesToChild() {
+    void parentCancellationPropagatesToChild() {
         ExecutionContext parent = ExecutionContext.cancellable();
         ExecutionContext child = parent.child();
 
@@ -22,7 +22,7 @@ class ExecutionContextTest {
     }
 
     @Test
-    void testDeadlineCancellation() throws Exception {
+    void deadlineCancellation() throws Exception {
         ExecutionContext context = ExecutionContext.withTimeout(Duration.ofMillis(10));
         Thread.sleep(25);
 

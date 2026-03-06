@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Provides pub/sub functionality for inbound and outbound messages
  */
 public class MessageBus {
-    private static final int DEFAULT_QUEUE_CAPACITY = 100;
+    public static final int DEFAULT_QUEUE_CAPACITY = 100;
     private static final long PUBLISH_TIMEOUT_MS = 200L;
     private static final InboundMessage CLOSED_INBOUND = new InboundMessage(
         "__jclaw_bus_closed__",
@@ -20,15 +20,19 @@ public class MessageBus {
         "",
         null,
         "__jclaw_closed__",
-        null
+        null,
+        "__jclaw_closed__"
     );
     private static final OutboundMessage CLOSED_OUTBOUND = new OutboundMessage(
         "__jclaw_bus_closed__",
         "__jclaw_closed__",
         "",
-        null
+        null,
+        "__jclaw_closed__"
     );
     private final long publishTimeoutMs;
+    private final int inboundCapacity;
+    private final int outboundCapacity;
 
     private final BlockingQueue<InboundMessage> inbound;
     private final BlockingQueue<OutboundMessage> outbound;
@@ -60,8 +64,18 @@ public class MessageBus {
 
         this.inbound = new LinkedBlockingQueue<>(inboundCapacity);
         this.outbound = new LinkedBlockingQueue<>(outboundCapacity);
+        this.inboundCapacity = inboundCapacity;
+        this.outboundCapacity = outboundCapacity;
         this.handlers = new ConcurrentHashMap<>();
         this.publishTimeoutMs = publishTimeoutMs;
+    }
+
+    public int inboundCapacity() {
+        return inboundCapacity;
+    }
+
+    public int outboundCapacity() {
+        return outboundCapacity;
     }
 
     /**
@@ -74,6 +88,7 @@ public class MessageBus {
     public void publishInboundOrThrow(InboundMessage message) {
         PublishResult result = publish(inbound, message, droppedInbound);
         if (!result.published()) {
+            // Throw only on explicit failures so call sites can distinguish dropped/full/closed cases.
             throw new MessagePublishException(
                 "inbound",
                 result.reason(),
@@ -144,6 +159,7 @@ public class MessageBus {
             inbound.clear();
             outbound.clear();
         }
+        // Insert sentinel messages so blocked consumers eventually unblock and exit cleanly.
         enqueueCloseMarker(inbound, CLOSED_INBOUND, droppedInbound);
         enqueueCloseMarker(outbound, CLOSED_OUTBOUND, droppedOutbound);
     }
@@ -160,7 +176,6 @@ public class MessageBus {
         try {
             if (!queue.offer(marker, publishTimeoutMs, TimeUnit.MILLISECONDS)) {
                 droppedCounter.incrementAndGet();
-                return;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -176,6 +191,22 @@ public class MessageBus {
         return droppedOutbound.get();
     }
 
+    public int inboundQueueDepth() {
+        return inbound.size();
+    }
+
+    public int outboundQueueDepth() {
+        return outbound.size();
+    }
+
+    public int inboundQueueCapacity() {
+        return inboundCapacity;
+    }
+
+    public int outboundQueueCapacity() {
+        return outboundCapacity;
+    }
+
     private <T> PublishResult publish(BlockingQueue<T> queue, T message, AtomicLong dropCounter) {
         if (message == null) {
             return PublishResult.rejected(PublishFailureReason.INVALID_MESSAGE, "message is null");
@@ -185,23 +216,24 @@ public class MessageBus {
             if (closed) {
                 return PublishResult.rejected(PublishFailureReason.BUS_CLOSED, "message bus is closed");
             }
+        }
 
-            try {
-                boolean published = queue.offer(message, publishTimeoutMs, TimeUnit.MILLISECONDS);
-                if (!published) {
-                    dropCounter.incrementAndGet();
-                    return PublishResult.rejected(PublishFailureReason.QUEUE_FULL, "message queue full");
-                }
-                return PublishResult.accepted();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        try {
+            boolean published = queue.offer(message, publishTimeoutMs, TimeUnit.MILLISECONDS);
+            if (!published) {
                 dropCounter.incrementAndGet();
-                return PublishResult.rejected(
-                    PublishFailureReason.INTERRUPTED,
-                    "message publish interrupted",
-                    e
-                );
+                // Queue backpressure is treated as a signal failure, not a hard exception.
+                return PublishResult.rejected(PublishFailureReason.QUEUE_FULL, "message queue full");
             }
+            return PublishResult.accepted();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            dropCounter.incrementAndGet();
+            return PublishResult.rejected(
+                PublishFailureReason.INTERRUPTED,
+                "message publish interrupted",
+                e
+            );
         }
     }
 

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SpawnToolTest {
 
     @Test
-    void testSpawnToolCreation() {
+    void spawnToolCreation() {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("Task completed", List.of(), "end_turn");
 
@@ -28,7 +28,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testSpawnExecution() throws Exception {
+    void spawnExecution() throws Exception {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("Task completed", List.of(), "end_turn");
 
@@ -57,7 +57,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testSpawnRequiresTask() {
+    void spawnRequiresTask() {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
 
@@ -74,7 +74,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testSpawnRejectsNonStringTask() {
+    void spawnRejectsNonStringTask() {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("OK", List.of(), "end_turn");
 
@@ -89,7 +89,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testCompletionCallbackInvoked() throws Exception {
+    void completionCallbackInvoked() throws Exception {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("Subagent done", List.of(), "end_turn");
 
@@ -115,7 +115,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testContextIsolationAcrossConcurrentSpawnCalls() throws Exception {
+    void contextIsolationAcrossConcurrentSpawnCalls() throws Exception {
         LLMProvider mockProvider = (messages, tools) ->
             new LLMProvider.LLMResponse("done", List.of(), "end_turn");
 
@@ -173,7 +173,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testConcurrentSpawnTasksKeepMessageToolContextIsolated() throws Exception {
+    void concurrentSpawnTasksKeepMessageToolContextIsolated() throws Exception {
         LLMProvider provider = (messages, tools) -> {
             boolean hasToolResult = messages.stream().anyMatch(m -> "tool".equals(m.role()));
             if (hasToolResult) {
@@ -249,7 +249,7 @@ class SpawnToolTest {
     }
 
     @Test
-    void testSpawnTreatsProviderErrorAsFailure() throws Exception {
+    void spawnTreatsProviderErrorAsFailure() throws Exception {
         LLMProvider provider = (messages, tools) ->
             new LLMProvider.LLMResponse("Error: provider unavailable", List.of(), "error");
 

@@ -3,8 +3,15 @@ package com.jclaw.tools;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
+import com.jclaw.util.AuditLogger;
+import com.jclaw.util.JsonMappers;
 import org.junit.jupiter.api.Test;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -13,9 +20,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolLoopRunnerTest {
+    private static final ObjectMapper MAPPER = JsonMappers.json();
 
     @Test
-    void testReturnsProviderTextWhenNoToolCalls() {
+    void returnsProviderTextWhenNoToolCalls() {
         ToolRegistry registry = new ToolRegistry();
         LLMProvider provider = (messages, tools) ->
             new LLMProvider.LLMResponse("completed", List.of(), "end_turn");
@@ -34,7 +42,7 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void testProviderErrorStopReasonRaisesRuntimeException() {
+    void providerErrorStopReasonRaisesRuntimeException() {
         ToolRegistry registry = new ToolRegistry();
         LLMProvider provider = (messages, tools) ->
             new LLMProvider.LLMResponse("provider failed", List.of(), "error");
@@ -54,7 +62,7 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void testMissingToolReturnsToolErrorToLoop() {
+    void missingToolReturnsToolErrorToLoop() {
         AtomicInteger calls = new AtomicInteger();
         ToolRegistry registry = new ToolRegistry();
         LLMProvider provider = (messages, tools) -> {
@@ -83,7 +91,7 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void testToolExecutionFailureIsConvertedToErrorMessage() {
+    void toolExecutionFailureIsConvertedToErrorMessage() {
         ToolRegistry registry = new ToolRegistry();
         Tool failingTool = new Tool() {
             @Override
@@ -135,7 +143,7 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void testMaxIterationsFallbackWhenNoFinalResponse() {
+    void maxIterationsFallbackWhenNoFinalResponse() {
         ToolRegistry registry = new ToolRegistry();
         Tool looping = new Tool() {
             @Override
@@ -181,7 +189,7 @@ class ToolLoopRunnerTest {
     }
 
     @Test
-    void testCancellationStopsIterationImmediately() {
+    void cancellationStopsIterationImmediately() {
         ToolRegistry registry = new ToolRegistry();
         ExecutionContext context = ExecutionContext.cancellable();
         context.cancel("manual cancel");
@@ -200,6 +208,80 @@ class ToolLoopRunnerTest {
                 context
             )
         );
+    }
+
+    @Test
+    void toolLoopRunnerWritesAuditEntryPerToolCall(@TempDir Path tempDir) throws Exception {
+        Path auditFile = tempDir.resolve(".jclaw/tool-audit.jsonl");
+        ToolRegistry registry = new ToolRegistry(new AuditLogger(auditFile, 120));
+        AtomicInteger calls = new AtomicInteger();
+        registry.register(new Tool() {
+            @Override
+            public String name() {
+                return "audit_loop_tool";
+            }
+
+            @Override
+            public String description() {
+                return "tool used to validate audit trail";
+            }
+
+            @Override
+            public Map<String, Object> parameters() {
+                return Map.of("type", "object");
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> args) {
+                calls.incrementAndGet();
+                return ToolResult.success("ok " + calls.get());
+            }
+        });
+
+        LLMProvider provider = new LLMProvider() {
+            private int step = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                step++;
+                if (step <= 2) {
+                    return new LLMResponse(
+                        "continue",
+                        List.of(new LLMProvider.ToolCall("call-" + step, "audit_loop_tool", Map.of())),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("done", List.of(), "end_turn");
+            }
+        };
+
+        ToolLoopRunner.Result result = ToolLoopRunner.run(
+            provider,
+            registry,
+            List.of(new Message("user", "start")),
+            3,
+            "telegram",
+            "chat-a"
+        );
+
+        assertEquals("done", result.content());
+        assertEquals(2, calls.get());
+        List<String> lines = Files.readAllLines(auditFile);
+        assertEquals(2, lines.size());
+
+        JsonNode first = MAPPER.readTree(lines.get(0));
+        JsonNode second = MAPPER.readTree(lines.get(1));
+
+        assertEquals("telegram:chat-a", first.path("session_key").asText());
+        assertEquals("audit_loop_tool", first.path("tool").asText());
+        assertEquals("call-1", first.path("call_id").asText());
+        assertTrue(first.path("duration_ms").asLong() >= 0);
+        assertTrue(first.path("success").asBoolean());
+        assertTrue(first.path("error").isNull());
+        assertTrue(first.has("timestamp"));
+
+        assertEquals("telegram:chat-a", second.path("session_key").asText());
+        assertEquals("call-2", second.path("call_id").asText());
     }
 }
 

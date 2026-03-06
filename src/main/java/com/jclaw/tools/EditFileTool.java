@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import static com.jclaw.util.TextUtils.asString;
 import static com.jclaw.util.TextUtils.hasText;
+import static com.jclaw.util.TextUtils.resolvePathInWorkspace;
 
 /**
  * Edit a file by replacing one unique text segment.
@@ -68,10 +69,7 @@ public class EditFileTool implements Tool {
         }
 
         try {
-            Path target = resolvePath(pathArg);
-            if (restrictToWorkspace && !target.startsWith(workspace)) {
-                return ToolResult.error("Path is outside working directory");
-            }
+            Path target = resolvePathInWorkspace(pathArg, workspace, restrictToWorkspace);
             if (!Files.exists(target)) {
                 return ToolResult.error("file not found: " + pathArg);
             }
@@ -95,14 +93,6 @@ public class EditFileTool implements Tool {
         } catch (Exception e) {
             return ToolResult.error("failed to edit file: " + e.getMessage(), e);
         }
-    }
-
-    private Path resolvePath(String pathArg) {
-        Path path = Path.of(pathArg);
-        if (path.isAbsolute()) {
-            throw new IllegalArgumentException("absolute paths are not allowed");
-        }
-        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 
     private int countOccurrences(String content, String needle) {

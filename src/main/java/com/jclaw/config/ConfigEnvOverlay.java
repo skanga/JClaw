@@ -57,6 +57,9 @@ final class ConfigEnvOverlay {
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_PROXY", providerPath + ".proxy");
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_AUTH_METHOD", providerPath + ".auth_method");
             setString(root, mapper, environment, "PROVIDERS_" + provider + "_CONNECT_MODE", providerPath + ".connect_mode");
+            if ("OPENAI".equals(provider)) {
+                setString(root, mapper, environment, "PROVIDERS_OPENAI_OAUTH_CLIENT_ID", "providers.openai.oauth_client_id");
+            }
             setBoolean(
                 root,
                 mapper,
@@ -81,6 +84,44 @@ final class ConfigEnvOverlay {
             root,
             mapper,
             environment,
+            "GATEWAY_AUTH_REQUIRED",
+            "gateway.auth.required"
+        );
+        setInteger(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_MAX_WEBSOCKET_CONNECTIONS",
+            "gateway.max_websocket_connections"
+        );
+        setBoolean(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_TLS_ENABLED",
+            "gateway.tls.enabled"
+        );
+        setString(root, mapper, environment, "GATEWAY_TLS_KEY_STORE_PATH", "gateway.tls.key_store_path");
+        setString(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_TLS_KEY_STORE_PASSWORD",
+            "gateway.tls.key_store_password"
+        );
+        setString(
+            root,
+            mapper,
+            environment,
+            "GATEWAY_TLS_KEY_MANAGER_PASSWORD",
+            "gateway.tls.key_manager_password"
+        );
+        setString(root, mapper, environment, "GATEWAY_TLS_KEY_STORE_TYPE", "gateway.tls.key_store_type");
+        setString(root, mapper, environment, "GATEWAY_TLS_PROTOCOL", "gateway.tls.protocol");
+        setBoolean(
+            root,
+            mapper,
+            environment,
             "GATEWAY_RATE_LIMIT_ENABLED",
             "gateway.rate_limit.enabled"
         );
@@ -99,6 +140,10 @@ final class ConfigEnvOverlay {
             "gateway.rate_limit.window_seconds"
         );
 
+        // audit
+        setBoolean(root, mapper, environment, "AUDIT_ENABLED", "audit.enabled");
+        setString(root, mapper, environment, "AUDIT_PATH", "audit.path");
+
         // tools.web
         setBoolean(root, mapper, environment, "TOOLS_WEB_BRAVE_ENABLED", "tools.web.brave.enabled");
         setString(root, mapper, environment, "TOOLS_WEB_BRAVE_API_KEY", "tools.web.brave.api_key");
@@ -116,6 +161,7 @@ final class ConfigEnvOverlay {
         setBoolean(root, mapper, environment, "DEVICES_MONITOR_USB", "devices.monitor_usb");
     }
 
+    // TODO: Create some common JSON utils for a lot of these methods and place in util package
     private static void setString(
         ObjectNode root,
         ObjectMapper mapper,

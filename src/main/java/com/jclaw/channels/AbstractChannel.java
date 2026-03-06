@@ -8,8 +8,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Abstract base class for channels providing common functionality.
- * Matches Go's BaseChannel pattern with allowlist enforcement.
+ * Abstract base class for channels providing common functionality
+ * with allowlist enforcement.
  */
 public abstract class AbstractChannel implements Channel {
     private static final Logger log = LoggerFactory.getLogger(AbstractChannel.class);
@@ -27,12 +27,18 @@ public abstract class AbstractChannel implements Channel {
     protected AbstractChannel(MessageBus messageBus, List<String> allowFrom) {
         this.messageBus = messageBus;
         this.allowFrom = allowFrom != null ? allowFrom : Collections.emptyList();
+        if (this.allowFrom.isEmpty()) {
+            log.warn(
+                "{} channel has no allow_from entries configured; all senders will be accepted. " +
+                "Set channels.<channel>.allow_from to limit access.",
+                getClass().getSimpleName()
+            );
+        }
         this.running = false;
     }
 
     /**
      * Check if sender is allowed based on allowlist.
-     * Matches Go's BaseChannel.IsAllowed() semantics.
      *
      * @param senderId The sender's user ID
      * @param username The sender's username (can be null)

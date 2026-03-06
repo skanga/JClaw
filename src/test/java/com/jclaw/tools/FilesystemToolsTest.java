@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FilesystemToolsTest {
     @Test
-    void testReadFile(@TempDir Path tempDir) throws Exception {
+    void readFile(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path file = workspace.resolve("test.txt");
@@ -24,7 +24,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testReadFileOutsideWorkspaceBlocked(@TempDir Path tempDir) throws Exception {
+    void readFileOutsideWorkspaceBlocked(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path outsideFile = tempDir.resolve("outside.txt");
@@ -38,7 +38,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testReadFileRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
+    void readFileRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Path absolute = workspace.resolve("absolute.txt").toAbsolutePath();
@@ -52,7 +52,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testReadFileRejectsNonStringPath(@TempDir Path tempDir) throws Exception {
+    void readFileRejectsNonStringPath(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
 
@@ -64,7 +64,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testWriteFile(@TempDir Path tempDir) throws Exception {
+    void writeFile(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
 
@@ -80,7 +80,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testWriteFileRejectsAbsolutePath(@TempDir Path tempDir) {
+    void writeFileRejectsAbsolutePath(@TempDir Path tempDir) {
         Path workspace = tempDir.resolve("workspace");
         assertDoesNotThrow(() -> Files.createDirectories(workspace));
 
@@ -95,7 +95,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testWriteFileRejectsNonStringPath(@TempDir Path tempDir) throws Exception {
+    void writeFileRejectsNonStringPath(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
 
@@ -110,7 +110,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testWriteFileRejectsNonStringContent(@TempDir Path tempDir) throws Exception {
+    void writeFileRejectsNonStringContent(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
 
@@ -125,7 +125,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testListDir(@TempDir Path tempDir) throws Exception {
+    void listDir(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Files.createFile(workspace.resolve("file1.txt"));
@@ -142,7 +142,7 @@ class FilesystemToolsTest {
     }
 
     @Test
-    void testListDirRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
+    void listDirRejectsAbsolutePath(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
 

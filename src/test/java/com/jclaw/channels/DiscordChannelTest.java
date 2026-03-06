@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 class DiscordChannelTest {
 
     @Test
-    void testAudioAttachmentDetectionByContentType() {
+    void audioAttachmentDetectionByContentType() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -44,7 +44,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testAudioAttachmentDetectionRejectsNonAudioContent() {
+    void audioAttachmentDetectionRejectsNonAudioContent() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -55,7 +55,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testExtensionFromFilenameAndAttachmentDownload() {
+    void extensionFromFilenameAndAttachmentDownload() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -70,7 +70,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testTranscriptionMethodBehavior() throws IOException {
+    void transcriptionMethodBehavior() throws IOException {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -95,27 +95,24 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testAppendLineAndContentHelpers() {
-        Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
-        DiscordChannel channel = new DiscordChannel(config, new MessageBus());
-
+    void appendLineAndContentHelpers() {
         StringBuilder base = new StringBuilder();
-        channel.appendLine(base, "first");
-        channel.appendLine(base, "second");
+        ChannelAttachmentUtils.appendLine(base, "first");
+        ChannelAttachmentUtils.appendLine(base, "second");
         assertEquals("first\nsecond", base.toString());
 
-        assertEquals("tail", channel.appendContent("", "tail"));
-        assertEquals("head\ntail", channel.appendContent("head", "tail"));
+        assertEquals("tail", ChannelAttachmentUtils.appendContentLine("", "tail"));
+        assertEquals("head\ntail", ChannelAttachmentUtils.appendContentLine("head", "tail"));
 
         StringBuilder blankLineBuilder = new StringBuilder("first");
-        channel.appendLine(blankLineBuilder, "");
-        channel.appendLine(blankLineBuilder, " ");
-        channel.appendLine(blankLineBuilder, null);
+        ChannelAttachmentUtils.appendLine(blankLineBuilder, "");
+        ChannelAttachmentUtils.appendLine(blankLineBuilder, " ");
+        ChannelAttachmentUtils.appendLine(blankLineBuilder, null);
         assertEquals("first", blankLineBuilder.toString());
     }
 
     @Test
-    void testAsBooleanAndToStringHelpers() {
+    void asBooleanAndToStringHelpers() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -128,7 +125,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendIsIgnoredWhenChannelNotRunning() {
+    void sendIsIgnoredWhenChannelNotRunning() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -137,7 +134,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testBuildEmbedIncludesKnownFields() {
+    void buildEmbedIncludesKnownFields() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
 
@@ -174,7 +171,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendWithMalformedMetadataIsIgnored() {
+    void sendWithMalformedMetadataIsIgnored() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         setRunning(channel, true);
@@ -197,7 +194,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendWithMissingDiscordChannelIsIgnored() {
+    void sendWithMissingDiscordChannelIsIgnored() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         setRunning(channel, true);
@@ -208,7 +205,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendSkipsMissingFilePathForFileMetadata() {
+    void sendSkipsMissingFilePathForFileMetadata() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         JDA jda = mock(JDA.class);
@@ -228,7 +225,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendWithInvalidEmbedColorLogsAndSkips() {
+    void sendWithInvalidEmbedColorLogsAndSkips() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         JDA jda = mock(JDA.class);
@@ -248,7 +245,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testSendSkipsWhenRunningButJdaMissing() {
+    void sendSkipsWhenRunningButJdaMissing() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         setRunning(channel, true);
@@ -258,7 +255,7 @@ class DiscordChannelTest {
     }
 
     @Test
-    void testIsRunningRequiresConnectedJdaStatus() {
+    void isRunningRequiresConnectedJdaStatus() {
         Config.DiscordConfig config = new Config.DiscordConfig(true, "token", List.of());
         DiscordChannel channel = new DiscordChannel(config, new MessageBus());
         JDA jda = mock(JDA.class);

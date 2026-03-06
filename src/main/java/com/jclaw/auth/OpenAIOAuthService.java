@@ -1,21 +1,25 @@
 package com.jclaw.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.jclaw.config.Config;
+import com.jclaw.util.TextUtils;
 import com.sun.net.httpserver.HttpServer;
 import com.jclaw.util.JsonMappers;
-import com.jclaw.util.HttpClientSupport;
 import com.jclaw.util.HttpResponseReader;
+import com.jclaw.util.OkHttpClients;
+import com.jclaw.util.OkHttpRequestExecutor;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.MediaType;
 
 import java.awt.Desktop;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -39,46 +43,62 @@ public class OpenAIOAuthService {
     private static final Duration DEVICE_LOGIN_TIMEOUT = Duration.ofMinutes(15);
 
     private static final String DEFAULT_ISSUER = "https://auth.openai.com";
-    private static final String DEFAULT_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
     private static final String DEFAULT_SCOPES = "openid profile email offline_access";
     private static final String DEFAULT_ORIGINATOR = "codex_cli_rs";
     private static final int DEFAULT_PORT = 1455;
     private static final long MAX_RESPONSE_BYTES = HttpResponseReader.DEFAULT_MAX_BYTES;
 
-    private final HttpClient httpClient;
+    private final OkHttpClient httpClient;
+    private final OkHttpRequestExecutor executor;
     private final OAuthConfig config;
     private final Duration browserTimeout;
     private final Duration deviceTimeout;
 
     public OpenAIOAuthService() {
         this(
-            HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build(),
+            OkHttpClients.withTimeouts(REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT),
             openAIOAuthConfig(),
             BROWSER_LOGIN_TIMEOUT,
             DEVICE_LOGIN_TIMEOUT
         );
     }
 
-    public OpenAIOAuthService(HttpClient httpClient, OAuthConfig config) {
+    public OpenAIOAuthService(OAuthConfig config) {
+        this(OkHttpClients.withTimeouts(REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT), config);
+    }
+
+    public OpenAIOAuthService(OkHttpClient httpClient, OAuthConfig config) {
         this(httpClient, config, BROWSER_LOGIN_TIMEOUT, DEVICE_LOGIN_TIMEOUT);
     }
 
-    OpenAIOAuthService(HttpClient httpClient, OAuthConfig config, Duration browserTimeout, Duration deviceTimeout) {
+    OpenAIOAuthService(OkHttpClient httpClient, OAuthConfig config, Duration browserTimeout, Duration deviceTimeout) {
         this.httpClient = httpClient == null
-            ? HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build()
+            ? OkHttpClients.withTimeouts(REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT)
             : httpClient;
+        this.executor = new OkHttpRequestExecutor(this.httpClient);
         this.config = config == null ? openAIOAuthConfig() : config;
         this.browserTimeout = browserTimeout;
         this.deviceTimeout = deviceTimeout;
     }
 
     public static OAuthConfig openAIOAuthConfig() {
-        String issuer = readProperty("jclaw.openai.oauth.issuer", DEFAULT_ISSUER);
-        String clientId = readProperty("jclaw.openai.oauth.client_id", DEFAULT_CLIENT_ID);
-        String scopes = readProperty("jclaw.openai.oauth.scopes", DEFAULT_SCOPES);
-        String originator = readProperty("jclaw.openai.oauth.originator", DEFAULT_ORIGINATOR);
-        int port = readIntProperty("jclaw.openai.oauth.port", DEFAULT_PORT);
+        return openAIOAuthConfig(null);
+    }
+
+    public static OAuthConfig openAIOAuthConfig(Config.ProviderInfo providerInfo) {
+        String issuer = TextUtils.readProperty("jclaw.openai.oauth.issuer", DEFAULT_ISSUER);
+        String clientId = readClientId(providerInfo);
+        String scopes = TextUtils.readProperty("jclaw.openai.oauth.scopes", DEFAULT_SCOPES);
+        String originator = TextUtils.readProperty("jclaw.openai.oauth.originator", DEFAULT_ORIGINATOR);
+        int port = TextUtils.readIntProperty("jclaw.openai.oauth.port", DEFAULT_PORT);
         return new OAuthConfig(issuer, clientId, scopes, originator, port);
+    }
+
+    private static String readClientId(Config.ProviderInfo providerInfo) {
+        if (providerInfo != null && providerInfo.oauthClientId() != null && !providerInfo.oauthClientId().isBlank()) {
+            return providerInfo.oauthClientId();
+        }
+        return TextUtils.readProperty("jclaw.openai.oauth.client_id", "");
     }
 
     public AuthStore.AuthCredential loginBrowser() throws Exception {
@@ -93,6 +113,7 @@ public class OpenAIOAuthService {
             try {
                 Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
                 String callbackState = query.getOrDefault("state", "");
+                // Enforce OAuth state round-trip to prevent CSRF/fake callback handling.
                 if (!state.equals(callbackState)) {
                     byte[] body = "State mismatch".getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(400, body.length);
@@ -124,6 +145,7 @@ public class OpenAIOAuthService {
         server.start();
 
         try {
+            // Keep the local callback server alive only long enough for the user to complete browser login.
             System.out.println("Open this URL to authenticate:");
             System.out.println();
             System.out.println(authorizeUrl);
@@ -145,35 +167,37 @@ public class OpenAIOAuthService {
 
     public AuthStore.AuthCredential loginDeviceCode() throws Exception {
         String payload = JsonMappers.json().writeValueAsString(Map.of("client_id", config.clientId()));
-        HttpResponse<InputStream> response = postJson(trimTrailingSlash(config.issuer()) + "/api/accounts/deviceauth/usercode", payload);
-        String responseBody = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            throw new IOException("device code request failed: " + responseBody);
-        }
-
-        DeviceCodeResponse deviceCode = parseDeviceCodeResponse(responseBody);
-        int intervalSeconds = normalizeDevicePollInterval(deviceCode.interval());
-
-        System.out.println();
-        System.out.println("To authenticate, open this URL in your browser:");
-        System.out.println();
-        System.out.println("  " + trimTrailingSlash(config.issuer()) + "/codex/device");
-        System.out.println();
-        System.out.println("Then enter this code: " + deviceCode.userCode());
-        System.out.println();
-        System.out.println("Waiting for authentication...");
-
-        Instant deadline = Instant.now().plus(deviceTimeout);
-        while (Instant.now().isBefore(deadline)) {
-            try {
-                AuthStore.AuthCredential credential = pollDeviceCode(deviceCode.deviceAuthId(), deviceCode.userCode());
-                if (credential != null) {
-                    return credential;
-                }
-            } catch (Exception ignored) {
-                // Keep polling until timeout; transient poll failures are expected.
+        try (Response response = postJson(TextUtils.trimTrailingSlash(config.issuer()) + "/api/accounts/deviceauth/usercode", payload)) {
+            String responseBody = readResponseBody(response);
+            if (response.code() != 200) {
+                throw new IOException("device code request failed: " + responseBody);
             }
-            Thread.sleep(intervalSeconds * 1000L);
+
+            DeviceCodeResponse deviceCode = parseDeviceCodeResponse(responseBody);
+            int intervalSeconds = normalizeDevicePollInterval(deviceCode.interval());
+
+            System.out.println();
+            System.out.println("To authenticate, open this URL in your browser:");
+            System.out.println();
+            System.out.println("  " + TextUtils.trimTrailingSlash(config.issuer()) + "/codex/device");
+            System.out.println();
+            System.out.println("Then enter this code: " + deviceCode.userCode());
+            System.out.println();
+            System.out.println("Waiting for authentication...");
+
+            Instant deadline = Instant.now().plus(deviceTimeout);
+            while (Instant.now().isBefore(deadline)) {
+                try {
+                    // Poll until the code is exchanged, the user cancels, or timeout is reached.
+                    AuthStore.AuthCredential credential = pollDeviceCode(deviceCode.deviceAuthId(), deviceCode.userCode());
+                    if (credential != null) {
+                        return credential;
+                    }
+                } catch (Exception ignored) {
+                    // Keep polling until timeout; transient poll failures are expected.
+                }
+                Thread.sleep(intervalSeconds * 1000L);
+            }
         }
         throw new IOException("device code authentication timed out after 15 minutes");
     }
@@ -190,13 +214,15 @@ public class OpenAIOAuthService {
             "scope", "openid profile email"
         ));
 
-        HttpResponse<InputStream> response = postForm(trimTrailingSlash(config.issuer()) + "/oauth/token", form);
-        String responseBody = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            throw new IOException("token refresh failed: " + responseBody);
+        AuthStore.AuthCredential refreshed;
+        try (Response response = postForm(TextUtils.trimTrailingSlash(config.issuer()) + "/oauth/token", form)) {
+            String responseBody = readResponseBody(response);
+            if (response.code() != 200) {
+                throw new IOException("token refresh failed: " + responseBody);
+            }
+            refreshed = parseTokenResponse(responseBody);
         }
 
-        AuthStore.AuthCredential refreshed = parseTokenResponse(responseBody);
         if ((refreshed.accountId() == null || refreshed.accountId().isBlank())
             && credential.accountId() != null
             && !credential.accountId().isBlank()) {
@@ -225,7 +251,7 @@ public class OpenAIOAuthService {
         if (config.originator() != null && !config.originator().isBlank()) {
             params.put("originator", config.originator());
         }
-        return trimTrailingSlash(config.issuer()) + "/oauth/authorize?" + buildForm(params);
+        return TextUtils.trimTrailingSlash(config.issuer()) + "/oauth/authorize?" + buildForm(params);
     }
 
     private AuthStore.AuthCredential pollDeviceCode(String deviceAuthId, String userCode) throws Exception {
@@ -233,21 +259,22 @@ public class OpenAIOAuthService {
             "device_auth_id", deviceAuthId,
             "user_code", userCode
         ));
-        HttpResponse<InputStream> response = postJson(trimTrailingSlash(config.issuer()) + "/api/accounts/deviceauth/token", payload);
-        String responseBody = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            return null;
-        }
+        try (Response response = postJson(TextUtils.trimTrailingSlash(config.issuer()) + "/api/accounts/deviceauth/token", payload)) {
+            String responseBody = readResponseBody(response);
+            if (response.code() != 200) {
+                return null;
+            }
 
-        JsonNode json = JsonMappers.json().readTree(responseBody);
-        String authorizationCode = json.path("authorization_code").asText("");
-        String codeVerifier = json.path("code_verifier").asText("");
-        if (authorizationCode.isBlank() || codeVerifier.isBlank()) {
-            throw new IOException("device code response missing authorization_code/code_verifier");
-        }
+            JsonNode json = JsonMappers.json().readTree(responseBody);
+            String authorizationCode = json.path("authorization_code").asText("");
+            String codeVerifier = json.path("code_verifier").asText("");
+            if (authorizationCode.isBlank() || codeVerifier.isBlank()) {
+                throw new IOException("device code response missing authorization_code/code_verifier");
+            }
 
-        String redirectUri = trimTrailingSlash(config.issuer()) + "/deviceauth/callback";
-        return exchangeCodeForTokens(authorizationCode, codeVerifier, redirectUri);
+            String redirectUri = TextUtils.trimTrailingSlash(config.issuer()) + "/deviceauth/callback";
+            return exchangeCodeForTokens(authorizationCode, codeVerifier, redirectUri);
+        }
     }
 
     private AuthStore.AuthCredential exchangeCodeForTokens(String code, String codeVerifier, String redirectUri) throws Exception {
@@ -259,12 +286,13 @@ public class OpenAIOAuthService {
             "code_verifier", codeVerifier
         ));
 
-        HttpResponse<InputStream> response = postForm(trimTrailingSlash(config.issuer()) + "/oauth/token", form);
-        String responseBody = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            throw new IOException("token exchange failed: " + responseBody);
+        try (Response response = postForm(TextUtils.trimTrailingSlash(config.issuer()) + "/oauth/token", form)) {
+            String responseBody = readResponseBody(response);
+            if (response.code() != 200) {
+                throw new IOException("token exchange failed: " + responseBody);
+            }
+            return parseTokenResponse(responseBody);
         }
-        return parseTokenResponse(responseBody);
     }
 
     private AuthStore.AuthCredential parseTokenResponse(String body) throws Exception {
@@ -278,6 +306,7 @@ public class OpenAIOAuthService {
         int expiresIn = parseFlexibleInt(tokenResponse.get("expires_in"));
         Instant expiresAt = expiresIn > 0 ? Instant.now().plusSeconds(expiresIn) : null;
 
+        // Pull account id from the access token if present, then fallback to id_token claims.
         String accountId = extractAccountId(accessToken);
         if (accountId.isBlank()) {
             accountId = extractAccountId(tokenResponse.path("id_token").asText(""));
@@ -323,34 +352,39 @@ public class OpenAIOAuthService {
         }
     }
 
-    private HttpResponse<InputStream> postJson(String url, String jsonBody) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create(url))
-            .timeout(REQUEST_TIMEOUT)
+    // TODO: Use the common HTTP utils in util package
+    private Response postJson(String url, String jsonBody) throws Exception {
+        RequestBody body = RequestBody.create(
+            jsonBody == null ? "" : jsonBody,
+            MediaType.get("application/json; charset=utf-8")
+        );
+        Request request = new Request.Builder()
+            .url(url)
+            .post(body)
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
             .build();
-        return sendRequest(request);
+        return executor.execute(request, REQUEST_TIMEOUT);
     }
 
-    private HttpResponse<InputStream> postForm(String url, String formBody) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create(url))
-            .timeout(REQUEST_TIMEOUT)
+    // TODO: Use the common HTTP utils in util package
+    private Response postForm(String url, String formBody) throws Exception {
+        RequestBody body = RequestBody.create(
+            formBody == null ? "" : formBody,
+            MediaType.get("application/x-www-form-urlencoded")
+        );
+        Request request = new Request.Builder()
+            .url(url)
+            .post(body)
             .header("Content-Type", "application/x-www-form-urlencoded")
-            .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
             .build();
-        return sendRequest(request);
+        return executor.execute(request, REQUEST_TIMEOUT);
     }
 
-    private HttpResponse<InputStream> sendRequest(HttpRequest request) throws Exception {
-        return httpClient.send(request, HttpClientSupport.inputStreamBodyHandler(MAX_RESPONSE_BYTES));
-    }
-
-    private String readResponseBody(HttpResponse<InputStream> response) throws IOException {
-        try (InputStream stream = response == null ? null : response.body()) {
-            return HttpResponseReader.readBodyAsString(stream, MAX_RESPONSE_BYTES);
+    private String readResponseBody(Response response) throws IOException {
+        if (response == null) {
+            return "";
         }
+        return HttpResponseReader.readBodyAsString(response.body(), MAX_RESPONSE_BYTES);
     }
 
     static DeviceCodeResponse parseDeviceCodeResponse(String body) throws Exception {
@@ -408,7 +442,10 @@ public class OpenAIOAuthService {
         return sb.toString();
     }
 
-    private static boolean openBrowser(String url) {
+    private boolean openBrowser(String url) {
+        if (!isSafeBrowserUrl(url)) {
+            return false;
+        }
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                 Desktop.getDesktop().browse(URI.create(url));
@@ -416,16 +453,40 @@ public class OpenAIOAuthService {
             }
 
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-            Process process;
+            ProcessBuilder builder;
             if (os.contains("win")) {
-                process = new ProcessBuilder("cmd", "/c", "start", "", url).start();
+                builder = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
             } else if (os.contains("mac")) {
-                process = new ProcessBuilder("open", url).start();
+                builder = new ProcessBuilder("open", url);
             } else {
-                process = new ProcessBuilder("xdg-open", url).start();
+                builder = new ProcessBuilder("xdg-open", url);
             }
-            return process.isAlive() || process.exitValue() == 0;
+            Process process = builder.start();
+            return true;
         } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isSafeBrowserUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return false;
+        }
+        String rawIssuer = config == null ? null : config.issuer();
+        if (rawIssuer == null || rawIssuer.isBlank()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(rawUrl);
+            URI issuerUri = URI.create(rawIssuer);
+            String scheme = uri.getScheme();
+            if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return false;
+            }
+            return uri.getHost() != null
+                && !uri.getHost().isBlank()
+                && uri.getHost().equalsIgnoreCase(issuerUri.getHost());
+        } catch (Exception e) {
             return false;
         }
     }
@@ -457,31 +518,6 @@ public class OpenAIOAuthService {
             sb.append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
         }
         return sb.toString();
-    }
-
-    private static String trimTrailingSlash(String value) {
-        int end = value.length();
-        while (end > 0 && value.charAt(end - 1) == '/') {
-            end--;
-        }
-        return value.substring(0, end);
-    }
-
-    private static String readProperty(String key, String defaultValue) {
-        String value = System.getProperty(key);
-        return value == null || value.isBlank() ? defaultValue : value;
-    }
-
-    private static int readIntProperty(String key, int defaultValue) {
-        String value = System.getProperty(key);
-        if (value == null || value.isBlank()) {
-            return defaultValue;
-        }
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
     }
 
     public record OAuthConfig(

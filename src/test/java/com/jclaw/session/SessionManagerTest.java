@@ -5,15 +5,22 @@ import com.jclaw.util.JsonMappers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.time.Duration;
 import java.nio.file.Path;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SessionManagerTest {
     @Test
-    void testCreateAndLoadSession(@TempDir Path tempDir) {
+    void createAndLoadSession(@TempDir Path tempDir) {
         SessionManager manager = new SessionManager(tempDir.toString());
 
         manager.addMessage("test-session", new Message("user", "Hello"));
@@ -27,7 +34,47 @@ class SessionManagerTest {
     }
 
     @Test
-    void testSessionPersistence(@TempDir Path tempDir) throws Exception {
+    void inMemorySessionsAreEvictedToDiskWhenLimitExceeded(@TempDir Path tempDir) throws Exception {
+        SessionManager manager = new SessionManager(tempDir.toString(), 3);
+
+        manager.addMessage("session-0", new Message("user", "zero"));
+        Thread.sleep(5);
+        manager.addMessage("session-1", new Message("user", "one"));
+        Thread.sleep(5);
+        manager.addMessage("session-2", new Message("user", "two"));
+        Thread.sleep(5);
+        manager.addMessage("session-3", new Message("user", "three"));
+        Thread.sleep(5);
+        manager.addMessage("session-4", new Message("user", "four"));
+
+        Path sessionsDir = tempDir.resolve("sessions");
+        assertTrue(Files.exists(sessionsDir.resolve("session-0.json")));
+        assertTrue(Files.exists(sessionsDir.resolve("session-1.json")));
+
+        SessionManager reloaded = new SessionManager(tempDir.toString());
+        assertEquals(1, reloaded.getMessages("session-0").size());
+        assertEquals("zero", reloaded.getMessages("session-0").get(0).content());
+    }
+
+    @Test
+    void idleSessionsAreEvictedToDisk(@TempDir Path tempDir) throws Exception {
+        SessionManager manager = new SessionManager(tempDir.toString(), 100, Duration.ofMillis(25));
+
+        manager.addMessage("old-session", new Message("user", "old"));
+        Thread.sleep(40);
+        manager.addMessage("active-session", new Message("user", "active"));
+
+        Path sessionsDir = tempDir.resolve("sessions");
+        assertTrue(Files.exists(sessionsDir.resolve("old-session.json")));
+
+        SessionManager reloaded = new SessionManager(tempDir.toString());
+        assertEquals(1, reloaded.getMessages("old-session").size());
+        assertEquals("old", reloaded.getMessages("old-session").get(0).content());
+        assertEquals(1, reloaded.getMessages("active-session").size());
+    }
+
+    @Test
+    void sessionPersistence(@TempDir Path tempDir) throws Exception {
         SessionManager manager1 = new SessionManager(tempDir.toString());
         manager1.addMessage("persist-session", new Message("user", "Test"));
         manager1.setSummary("persist-session", "summary-text");
@@ -41,7 +88,111 @@ class SessionManagerTest {
     }
 
     @Test
-    void testTruncateHistoryKeepsTail(@TempDir Path tempDir) throws Exception {
+    void concurrentGetMessagesReadsAndWritesForMissingSessionDoNotCorruptState(@TempDir Path tempDir) throws Exception {
+        SessionManager manager = new SessionManager(tempDir.toString());
+        String sessionKey = "concurrent-load-session";
+
+        int writers = 16;
+        int readers = 16;
+        int messagesPerWriter = 3;
+        ExecutorService executor = Executors.newFixedThreadPool(writers + readers);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+
+        for (int w = 0; w < writers; w++) {
+            final int writerId = w;
+            futures.add(executor.submit(() -> {
+                start.await();
+                for (int m = 0; m < messagesPerWriter; m++) {
+                    manager.addMessage(sessionKey, new Message("writer-" + writerId, "msg-" + m));
+                }
+                return null;
+            }));
+        }
+
+        for (int r = 0; r < readers; r++) {
+            futures.add(executor.submit(() -> {
+                start.await();
+                for (int i = 0; i < 5; i++) {
+                    manager.getMessages(sessionKey);
+                }
+                return null;
+            }));
+        }
+
+        start.countDown();
+
+        for (Future<?> future : futures) {
+            future.get(5, TimeUnit.SECONDS);
+        }
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        int expectedMessages = writers * messagesPerWriter;
+        assertEquals(expectedMessages, manager.getMessageCount(sessionKey));
+        assertEquals(expectedMessages, manager.getMessages(sessionKey).size());
+
+        manager.saveSession(sessionKey);
+        SessionManager reloaded = new SessionManager(tempDir.toString());
+        assertEquals(expectedMessages, reloaded.getMessageCount(sessionKey));
+    }
+
+    @Test
+    void concurrentGetSummaryReadsForMissingSessionDoesNotCorruptState(@TempDir Path tempDir) throws Exception {
+        SessionManager manager = new SessionManager(tempDir.toString());
+        String sessionKey = "concurrent-summary-session";
+
+        int writers = 12;
+        int readers = 12;
+        int messagesPerWriter = 2;
+        ExecutorService executor = Executors.newFixedThreadPool(writers + readers + 1);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> futures = new ArrayList<>();
+
+        for (int w = 0; w < writers; w++) {
+            final int writerId = w;
+            futures.add(executor.submit(() -> {
+                start.await();
+                for (int m = 0; m < messagesPerWriter; m++) {
+                    manager.addMessage(sessionKey, new Message("writer-" + writerId, "msg-" + m));
+                }
+                return null;
+            }));
+        }
+
+        futures.add(executor.submit(() -> {
+            start.await();
+            manager.setSummary(sessionKey, "final-summary");
+            return null;
+        }));
+
+        for (int r = 0; r < readers; r++) {
+            futures.add(executor.submit(() -> {
+                start.await();
+                for (int i = 0; i < 8; i++) {
+                    assertNotNull(manager.getSummary(sessionKey));
+                }
+                return null;
+            }));
+        }
+
+        start.countDown();
+
+        for (Future<?> future : futures) {
+            future.get(5, TimeUnit.SECONDS);
+        }
+
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+
+        int expectedMessages = writers * messagesPerWriter;
+        assertEquals(expectedMessages, manager.getMessageCount(sessionKey));
+        assertEquals("final-summary", manager.getSummary(sessionKey));
+    }
+
+    @Test
+    void truncateHistoryKeepsTail(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
         manager.addMessage("truncate-session", new Message("user", "u1"));
         manager.addMessage("truncate-session", new Message("assistant", "a1"));
@@ -67,7 +218,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testLoadLegacyArraySessionFile(@TempDir Path tempDir) throws Exception {
+    void loadLegacyArraySessionFile(@TempDir Path tempDir) throws Exception {
         Path sessionsDir = tempDir.resolve("sessions");
         Files.createDirectories(sessionsDir);
 
@@ -87,7 +238,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testMessageListReturnedIsDefensiveCopy(@TempDir Path tempDir) {
+    void messageListReturnedIsDefensiveCopy(@TempDir Path tempDir) {
         SessionManager manager = new SessionManager(tempDir.toString());
 
         manager.addMessage("copy-session", new Message("user", "first"));
@@ -101,7 +252,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testGetMessageCountReturnsFromMemoryAndDisk(@TempDir Path tempDir) throws Exception {
+    void getMessageCountReturnsFromMemoryAndDisk(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
         assertEquals(0, manager.getMessageCount("missing-session"));
 
@@ -115,7 +266,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testSaveSessionSkipsEmptySessionWithoutCreatingFile(@TempDir Path tempDir) throws Exception {
+    void saveSessionSkipsEmptySessionWithoutCreatingFile(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
         Path expectedFile = tempDir.resolve("sessions").resolve("empty-session.json");
 
@@ -129,7 +280,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testTruncateHistoryWithNonPositiveKeepValueClearsMessages(@TempDir Path tempDir) {
+    void truncateHistoryWithNonPositiveKeepValueClearsMessages(@TempDir Path tempDir) {
         SessionManager manager = new SessionManager(tempDir.toString());
         manager.addMessage("truncate-session", new Message("user", "u1"));
         manager.addMessage("truncate-session", new Message("assistant", "a1"));
@@ -139,7 +290,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testClearSessionRemovesFromMemoryAndDisk(@TempDir Path tempDir) throws Exception {
+    void clearSessionRemovesFromMemoryAndDisk(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
         manager.addMessage("clear-session", new Message("user", "temp"));
         manager.saveSession("clear-session");
@@ -152,7 +303,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testSetSummaryNullTreatsAsEmptyString(@TempDir Path tempDir) {
+    void setSummaryNullTreatsAsEmptyString(@TempDir Path tempDir) {
         SessionManager manager = new SessionManager(tempDir.toString());
         manager.setSummary("summary-session", null);
 
@@ -160,7 +311,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testInvalidSessionFileFallsBackToFreshSession(@TempDir Path tempDir) throws Exception {
+    void invalidSessionFileFallsBackToFreshSession(@TempDir Path tempDir) throws Exception {
         Path sessionsDir = tempDir.resolve("sessions");
         Files.createDirectories(sessionsDir);
         Files.writeString(sessionsDir.resolve("bad-session.json"), "{ this is not valid json");
@@ -172,7 +323,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void testSessionKeyGetsSanitizedForStorage(@TempDir Path tempDir) throws Exception {
+    void sessionKeyGetsSanitizedForStorage(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
         String sessionKey = "discord:room/1 with space";
         manager.addMessage(sessionKey, new Message("user", "hello"));

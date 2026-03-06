@@ -4,6 +4,7 @@ import com.jclaw.providers.LLMProvider;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.util.ProviderErrors;
+import com.jclaw.util.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,7 +33,7 @@ final class ToolLoopRunner {
         String channel,
         String chatId
     ) {
-        return run(provider, registry, initialMessages, maxIterations, channel, chatId, ExecutionContext.none());
+        return run(provider, registry, initialMessages, maxIterations, channel, chatId, deriveSessionKey(channel, chatId), ExecutionContext.none());
     }
 
     static Result run(
@@ -44,6 +45,19 @@ final class ToolLoopRunner {
         String chatId,
         ExecutionContext context
     ) {
+        return run(provider, registry, initialMessages, maxIterations, channel, chatId, deriveSessionKey(channel, chatId), context);
+    }
+
+    static Result run(
+        LLMProvider provider,
+        ToolRegistry registry,
+        List<Message> initialMessages,
+        int maxIterations,
+        String channel,
+        String chatId,
+        String sessionKey,
+        ExecutionContext context
+    ) {
         List<Message> messages = new ArrayList<>(initialMessages);
         String finalContent = "";
         int iteration = 0;
@@ -52,6 +66,8 @@ final class ToolLoopRunner {
         while (iteration < maxIterations) {
             requestContext.throwIfCancelled();
             iteration++;
+            // Subagent loops reuse the same tool-call contract as the main agent loop:
+            // keep iterating until the model produces a final answer with no tool calls.
             LLMProvider.LLMResponse response = provider.generate(
                 messages,
                 registry.getAllTools().stream().toList(),
@@ -72,31 +88,28 @@ final class ToolLoopRunner {
             messages.add(new Message("assistant", response.content(), response.toolCalls(), null));
 
             for (LLMProvider.ToolCall toolCall : response.toolCalls()) {
-                Tool tool = registry.getTool(toolCall.name());
+                Map<String, Object> arguments =
+                    toolCall.arguments() == null ? Map.of() : toolCall.arguments();
                 ToolResult result;
-
-                if (tool == null) {
-                    result = ToolResult.error("Tool not found: " + toolCall.name());
-                } else {
-                    try {
-                        // Inject context for ContextualTool instances (matches Go behavior)
-                        if (tool instanceof ContextualTool contextualTool) {
-                            contextualTool.setContext(channel, chatId);
-                        }
-
-                        Map<String, Object> arguments =
-                            toolCall.arguments() == null ? Map.of() : toolCall.arguments();
-                        result = tool.execute(arguments, requestContext);
-                    } catch (CancellationException e) {
-                        throw e;
-                    } catch (Exception e) {
-                        String detail = e.getMessage() != null && !e.getMessage().isBlank()
-                            ? e.getMessage()
-                            : e.getClass().getSimpleName();
-                        log.error("Subagent tool execution failed: {} ({})", toolCall.name(), detail);
-                        log.debug("Subagent tool execution failure details for {}", toolCall.name(), e);
-                        result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
-                    }
+                try {
+                    result = registry.executeWithContext(
+                        toolCall.name(),
+                        arguments,
+                        channel,
+                        chatId,
+                        sessionKey,
+                        toolCall.id(),
+                        requestContext
+                    );
+                } catch (CancellationException e) {
+                    throw e;
+                } catch (Exception e) {
+                    String detail = e.getMessage() != null && !e.getMessage().isBlank()
+                        ? e.getMessage()
+                        : e.getClass().getSimpleName();
+                    log.error("Subagent tool execution failed: {} ({})", toolCall.name(), detail);
+                    log.debug("Subagent tool execution failure details for {}", toolCall.name(), e);
+                    result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
                 }
 
                 String contentForLLM = result.getContentForLLM();
@@ -120,4 +133,9 @@ final class ToolLoopRunner {
         return new Result(finalContent == null ? "" : finalContent, iteration);
     }
 
+    private static String deriveSessionKey(String channel, String chatId) {
+        String effectiveChannel = TextUtils.hasText(channel) ? channel : "cli";
+        String effectiveChatId = TextUtils.hasText(chatId) ? chatId : "direct";
+        return effectiveChannel + ":" + effectiveChatId;
+    }
 }

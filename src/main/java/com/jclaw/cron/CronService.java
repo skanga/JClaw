@@ -15,14 +15,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.FileOwnerAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.UserPrincipal;
+import java.nio.file.attribute.UserPrincipalLookupService;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -128,6 +139,8 @@ public class CronService {
             Long atMs = atSeconds != null ? now + (atSeconds * 1000L) : null;
             Long everyMs = everySeconds != null ? everySeconds * 1000L : null;
             boolean hasCronExpr = cronExpr != null && !cronExpr.isBlank();
+            // Exactly one scheduling strategy is valid for a job:
+            // a one-shot absolute timestamp, a periodic interval, or a cron expression.
             int scheduleCount = (atMs != null ? 1 : 0)
                 + (everyMs != null ? 1 : 0)
                 + (hasCronExpr ? 1 : 0);
@@ -143,8 +156,6 @@ public class CronService {
             String kind;
             if (atMs != null) {
                 kind = "at";
-                everyMs = null;
-                resolvedCronExpr = null;
             } else if (everyMs != null) {
                 kind = "every";
             } else {
@@ -160,6 +171,8 @@ public class CronService {
             );
             boolean effectiveDeleteAfterRun = "at".equals(kind) && deleteAfterRun;
 
+            // Persist an initial next-run timestamp so that restart/reload paths can schedule work
+            // deterministically without re-evaluating intent.
             Long nextRunAtMs;
             if (atMs != null) {
                 nextRunAtMs = atMs;
@@ -288,7 +301,7 @@ public class CronService {
                 scheduledTasks.put(job.id(), future);
             }
         } catch (RejectedExecutionException e) {
-            log.debug("CronService scheduler rejected scheduling for job {}", job.id());
+            log.warn("CronService scheduler rejected scheduling for job {}", job.id(), e);
         }
     }
 
@@ -364,6 +377,8 @@ public class CronService {
                 );
             }
 
+            // For recurring jobs recalculate the next execution window after each run.
+            // For one-shot jobs, keep nextRunAtMs null and allow removal path to handle completion.
             CronJob.CronJobState newState = new CronJob.CronJobState(
                 nextRunAtMs, lastRunAtMs, status, error
             );
@@ -454,7 +469,7 @@ public class CronService {
         }
 
         Path parent = storePath.getParent();
-        Path tempFile = Path.of(storePath.toString() + ".tmp");
+        Path tempFile = Path.of(storePath + ".tmp");
 
         synchronized (storeLock) {
             try {
@@ -468,6 +483,7 @@ public class CronService {
                     StandardOpenOption.TRUNCATE_EXISTING,
                     StandardOpenOption.WRITE
                 );
+                hardenPermissions(tempFile);
                 try {
                     Files.move(
                         tempFile,
@@ -488,6 +504,78 @@ public class CronService {
                 }
             }
         }
+    }
+
+    private void hardenPermissions(Path path) {
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        try {
+            if (osName.contains("win")) {
+                hardenWindowsPermissions(path);
+            } else {
+                hardenPosixPermissions(path);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to harden cron store permissions for {}. Continuing with filesystem defaults.", path, e);
+        }
+    }
+
+    private void hardenPosixPermissions(Path path) throws IOException {
+        Files.setPosixFilePermissions(
+            path,
+            Set.of(
+                PosixFilePermission.OWNER_READ,
+                PosixFilePermission.OWNER_WRITE
+            )
+        );
+    }
+
+    private void hardenWindowsPermissions(Path path) throws IOException {
+        AclFileAttributeView aclFileAttributeView = Files.getFileAttributeView(path, AclFileAttributeView.class);
+        if (aclFileAttributeView == null) {
+            throw new IOException("ACL attributes are unavailable for " + path);
+        }
+
+        FileOwnerAttributeView ownerAttributeView = Files.getFileAttributeView(path, FileOwnerAttributeView.class);
+        if (ownerAttributeView == null) {
+            throw new IOException("Owner attributes are unavailable for " + path);
+        }
+        UserPrincipal owner = ownerAttributeView.getOwner();
+        if (owner == null) {
+            throw new IOException("File owner is unavailable for " + path);
+        }
+
+        UserPrincipalLookupService lookupService = path.getFileSystem().getUserPrincipalLookupService();
+        UserPrincipal everyone = null;
+        for (String principal : Set.of("Everyone", "everyone", "BUILTIN\\Everyone")) {
+            try {
+                everyone = lookupService.lookupPrincipalByName(principal);
+                break;
+            } catch (IOException ignored) {
+                // Try alternate principal aliases.
+            }
+        }
+
+        java.util.List<AclEntry> acl = new ArrayList<>();
+        acl.add(
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                .build()
+        );
+        if (everyone != null) {
+            acl.add(
+                AclEntry.newBuilder()
+                    .setType(AclEntryType.DENY)
+                    .setPrincipal(everyone)
+                    .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                    .build()
+            );
+        } else {
+            throw new IOException("Unable to resolve Everyone principal for " + path);
+        }
+
+        aclFileAttributeView.setAcl(acl);
     }
 
     /**

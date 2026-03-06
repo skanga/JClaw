@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.TextUtils;
+import com.jclaw.util.OkHttpClients;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -67,7 +69,7 @@ public class TranscriptionTool implements Tool {
         this.networkExecutor = createNetworkExecutor();
         ACTIVE_INSTANCES.add(this);
         this.httpClient = HttpClientSupport.applyResponseLimits(
-            new OkHttpClient.Builder()
+            OkHttpClients.pooledBuilder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS),
@@ -132,10 +134,13 @@ public class TranscriptionTool implements Tool {
             String prompt = args.containsKey("prompt") ? args.get("prompt").toString() : null;
 
             // Validate file
-            Path audioPath = resolvePath(filePath);
-            if (restrictToWorkspace && !audioPath.startsWith(workspace)) {
-                return ToolResult.error("Path is outside working directory");
-            }
+            Path audioPath = TextUtils.resolvePathInWorkspace(
+                filePath,
+                workspace,
+                restrictToWorkspace,
+                "file_path is required",
+                null
+            );
 
             File audioFile = audioPath.toFile();
             if (!audioFile.exists()) {
@@ -163,19 +168,6 @@ public class TranscriptionTool implements Tool {
             log.error("Transcription failed", e);
             return ToolResult.error("Transcription failed: " + e.getMessage());
         }
-    }
-
-    private Path resolvePath(String filePath) {
-        if (filePath == null || filePath.isBlank()) {
-            throw new IllegalArgumentException("file_path is required");
-        }
-
-        Path path = Path.of(filePath);
-        if (path.isAbsolute()) {
-            throw new IllegalArgumentException("absolute paths are not allowed");
-        }
-
-        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 
     /**

@@ -7,6 +7,7 @@ import com.jclaw.util.HttpClientSupport;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.util.TextUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.util.OkHttpClients;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
@@ -34,7 +35,7 @@ public class GroqTranscriber {
             apiKey,
             DEFAULT_API_BASE,
             HttpClientSupport.applyResponseLimits(
-                new OkHttpClient.Builder()
+                OkHttpClients.pooledBuilder()
                     .connectTimeout(30, TimeUnit.SECONDS)
                     .readTimeout(60, TimeUnit.SECONDS)
                     .callTimeout(120, TimeUnit.SECONDS),

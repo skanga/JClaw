@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DuckDuckGoSearchProviderTest {
 
     @Test
-    void testExtractResultsFormatsMatchesAndSkipsMissingSnippets() throws Exception {
+    void extractResultsFormatsMatchesAndSkipsMissingSnippets() throws Exception {
         DuckDuckGoSearchProvider provider = new DuckDuckGoSearchProvider();
         Method extract = DuckDuckGoSearchProvider.class.getDeclaredMethod("extractResults", String.class, int.class, String.class);
         extract.setAccessible(true);
@@ -38,7 +38,7 @@ class DuckDuckGoSearchProviderTest {
     }
 
     @Test
-    void testExtractResultsReturnsNoResultsMessageWhenLinksMissing() throws Exception {
+    void extractResultsReturnsNoResultsMessageWhenLinksMissing() throws Exception {
         DuckDuckGoSearchProvider provider = new DuckDuckGoSearchProvider();
         Method extract = DuckDuckGoSearchProvider.class.getDeclaredMethod("extractResults", String.class, int.class, String.class);
         extract.setAccessible(true);
@@ -48,7 +48,7 @@ class DuckDuckGoSearchProviderTest {
     }
 
     @Test
-    void testStripTagsRemovesMarkup() throws Exception {
+    void stripTagsRemovesMarkup() throws Exception {
         DuckDuckGoSearchProvider provider = new DuckDuckGoSearchProvider();
         Method strip = DuckDuckGoSearchProvider.class.getDeclaredMethod("stripTags", String.class);
         strip.setAccessible(true);

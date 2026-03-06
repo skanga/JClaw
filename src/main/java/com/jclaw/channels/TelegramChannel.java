@@ -6,8 +6,10 @@ import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
 import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.OkHttpClients;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.util.TextUtils;
+import com.jclaw.util.RequestIds;
 import com.jclaw.voice.GroqTranscriber;
 import okhttp3.OkHttpClient;
 import org.slf4j.Logger;
@@ -54,7 +56,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
     private static final Logger log = LoggerFactory.getLogger(TelegramChannel.class);
 
     private final String botToken;
-    private final TelegramBotWrapper bot;
+    private TelegramBotWrapper bot;
     private final TelegramBotsLongPollingApplication botsApplication;
     private final OkHttpClient httpClient;
     private final Map<String, Integer> placeholders = new ConcurrentHashMap<>(); // chatId -> messageId
@@ -64,7 +66,7 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
     /**
      * Inner class that handles Telegram library integration
      */
-    private class TelegramBotWrapper implements LongPollingUpdateConsumer {
+    class TelegramBotWrapper implements LongPollingUpdateConsumer {
         private final TelegramClient client;
         private final OkHttpClient httpClient;
 
@@ -126,9 +128,41 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
         this.bot = new TelegramBotWrapper(config.token(), this.httpClient);
     }
 
+    void setBotForTests(TelegramBotWrapper bot) {
+        this.bot = bot;
+    }
+
+    void setBotForTests(Object bot) {
+        if (bot instanceof TelegramBotWrapper typedBot) {
+            this.bot = typedBot;
+            return;
+        }
+        if (bot == null) {
+            this.bot = null;
+            return;
+        }
+        throw new IllegalArgumentException("Unsupported bot type for tests: " + bot.getClass());
+    }
+
+    void putPlaceholderForTest(String chatId, Integer messageId) {
+        placeholders.put(chatId, messageId);
+    }
+
+    Object buildInlineKeyboardForTest(Object payload) {
+        return buildInlineKeyboard(payload);
+    }
+
+    String transcribeAudioContentForTest(String localPath, String mediaLabel) {
+        return transcribeAudioContent(localPath, mediaLabel);
+    }
+
+    void handleUpdateForTest(Update update) {
+        handleUpdate(update);
+    }
+
     private static OkHttpClient createHttpClient(String proxyValue) {
         OkHttpClient.Builder builder = HttpClientSupport.applyResponseLimits(
-            new OkHttpClient.Builder(),
+            OkHttpClients.pooledBuilder(),
             HttpClientSupport.DEFAULT_MAX_RESPONSE_BYTES,
             Duration.ofSeconds(30),
             Duration.ofSeconds(60),
@@ -332,14 +366,20 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
             content,
             metadata.isEmpty() ? null : metadata,
             "telegram:" + chatId,
-            null
+            null,
+            RequestIds.newId()
         );
 
         try {
             messageBus.publishInboundOrThrow(inbound);
         } catch (MessagePublishException e) {
-            log.warn("Dropping Telegram message due to full queue: chatId={}", chatId);
-            notifyInboundPublishFailure(chatId);
+            InboundQueuePolicy.notifyInboundQueueRejected(
+                log,
+                "telegram",
+                chatId,
+                InboundQueuePolicy.BUSY_MESSAGE,
+                () -> notifyInboundPublishFailure(chatId)
+            );
         }
     }
 
@@ -357,9 +397,13 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
     }
 
     private void notifyInboundPublishFailure(String chatId) {
+        notifyInboundPublishFailure(chatId, InboundQueuePolicy.BUSY_MESSAGE);
+    }
+
+    private void notifyInboundPublishFailure(String chatId, String message) {
         try {
             Integer placeholderId = placeholders.remove(chatId);
-            String failureMessage = "JClaw is currently busy. Please retry your message.";
+            String failureMessage = InboundQueuePolicy.formatBusyMessage(message);
 
             if (placeholderId != null) {
                 EditMessageText editMessage = new EditMessageText(chatId);
@@ -370,8 +414,8 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
                 return;
             }
 
-            SendMessage message = new SendMessage(chatId, failureMessage);
-            bot.sendMessage(message);
+            SendMessage outboundMessage = new SendMessage(chatId, failureMessage);
+            bot.sendMessage(outboundMessage);
         } catch (Exception e) {
             log.debug("Failed to notify Telegram user about queue saturation", e);
         }
@@ -531,26 +575,21 @@ public class TelegramChannel extends AbstractChannel implements TranscriberAware
     }
 
     private String transcribeAudioContent(String localPath, String mediaLabel) {
-        GroqTranscriber current = this.transcriber;
-        if (current == null || !current.isAvailable()) {
-            return null;
-        }
-
-        try {
-            GroqTranscriber.TranscriptionResult result = current.transcribe(localPath);
-            String text = result.text();
-            if (text == null || text.isBlank()) {
-                return "[" + mediaLabel + "]";
+        return ChannelAttachmentUtils.transcribeAudio(
+            transcriber,
+            localPath,
+            mediaLabel,
+            "[voice]",
+            "[voice transcription: %s]",
+            "[voice (transcription failed)]",
+            (label, error) -> {
+                String detail = error.getMessage() != null && !error.getMessage().isBlank()
+                    ? error.getMessage()
+                    : error.getClass().getSimpleName();
+                log.error("{} transcription failed: {}", label, detail);
+                log.debug("{} transcription failure details", label, error);
             }
-            return "[" + mediaLabel + " transcription: " + text + "]";
-        } catch (Exception e) {
-            String detail = e.getMessage() != null && !e.getMessage().isBlank()
-                ? e.getMessage()
-                : e.getClass().getSimpleName();
-            log.error("{} transcription failed: {}", mediaLabel, detail);
-            log.debug("{} transcription failure details", mediaLabel, e);
-            return "[" + mediaLabel + " (transcription failed)]";
-        }
+        );
     }
 
     OkHttpClient getHttpClientForTests() {

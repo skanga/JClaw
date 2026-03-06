@@ -4,15 +4,13 @@ package com.jclaw.providers;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.tools.Tool;
-import dev.langchain4j.http.client.jdk.JdkHttpClient;
-import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
+import com.jclaw.providers.backends.langchain.OkHttpLangChainClientBuilder;
 import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
-import java.net.http.HttpClient;
 import java.util.concurrent.CancellationException;
 
 public class AnthropicProvider implements LLMProvider {
@@ -80,12 +78,11 @@ public class AnthropicProvider implements LLMProvider {
             .temperature(temperature);
 
         ProviderProxy.ProxyConfig proxyConfig = ProviderProxy.parse(proxy);
+        OkHttpLangChainClientBuilder httpClientBuilder = new OkHttpLangChainClientBuilder();
         if (proxyConfig != null) {
-            JdkHttpClientBuilder httpClientBuilder = JdkHttpClient.builder().httpClientBuilder(
-                HttpClient.newBuilder().proxy(proxyConfig.toProxySelector())
-            );
-            builder.httpClientBuilder(httpClientBuilder);
+            httpClientBuilder.proxy(proxyConfig.toJavaNetProxy());
         }
+        builder.httpClientBuilder(httpClientBuilder);
 
         return builder.build();
     }

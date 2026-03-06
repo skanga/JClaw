@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.jclaw.util.HttpResponseReader;
 import com.jclaw.util.HttpClientSupport;
 import com.jclaw.util.JsonMappers;
+import com.jclaw.util.OkHttpClients;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -24,7 +25,7 @@ public class BraveSearchProvider implements SearchProvider {
     public BraveSearchProvider(String apiKey) {
         this.apiKey = apiKey;
         this.client = HttpClientSupport.applyResponseLimits(
-            new OkHttpClient.Builder()
+            OkHttpClients.pooledBuilder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(10, TimeUnit.SECONDS),

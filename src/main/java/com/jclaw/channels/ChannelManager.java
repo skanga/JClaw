@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CancellationException;
+import org.slf4j.MDC;
 
 /**
  * Manages multiple communication channels
@@ -45,53 +46,48 @@ public class ChannelManager {
             return;
         }
 
-        // Initialize Telegram if enabled
-        if (config.channels().telegram() != null && config.channels().telegram().enabled()) {
-            if (!TextUtils.hasText(config.channels().telegram().token())) {
-                failures.add("telegram=token is required when channel is enabled");
-            } else {
-                initializeChannel("telegram", () -> new TelegramChannel(
-                    config.channels().telegram(),
-                    messageBus
-                ), failures, initializedChannels);
-            }
-        }
+        var channelsConfig = config.channels();
+        initializeConfiguredChannel(
+            "telegram",
+            channelsConfig.telegram() != null && channelsConfig.telegram().enabled(),
+            channelsConfig.telegram() != null && TextUtils.hasText(channelsConfig.telegram().token()),
+            "telegram=token is required when channel is enabled",
+            () -> new TelegramChannel(channelsConfig.telegram(), messageBus),
+            failures,
+            initializedChannels
+        );
 
-        // Initialize Discord if enabled
-        if (config.channels().discord() != null && config.channels().discord().enabled()) {
-            if (!TextUtils.hasText(config.channels().discord().token())) {
-                failures.add("discord=token is required when channel is enabled");
-            } else {
-                initializeChannel("discord", () -> new DiscordChannel(
-                    config.channels().discord(),
-                    messageBus
-                ), failures, initializedChannels);
-            }
-        }
+        initializeConfiguredChannel(
+            "discord",
+            channelsConfig.discord() != null && channelsConfig.discord().enabled(),
+            channelsConfig.discord() != null && TextUtils.hasText(channelsConfig.discord().token()),
+            "discord=token is required when channel is enabled",
+            () -> new DiscordChannel(channelsConfig.discord(), messageBus),
+            failures,
+            initializedChannels
+        );
 
-        // Initialize Slack if enabled
-        if (config.channels().slack() != null && config.channels().slack().enabled()) {
-            if (!TextUtils.hasText(config.channels().slack().botToken()) || !TextUtils.hasText(config.channels().slack().appToken())) {
-                failures.add("slack=bot_token and app_token are required when channel is enabled");
-            } else {
-                initializeChannel("slack", () -> new SlackChannel(
-                    config.channels().slack(),
-                    messageBus
-                ), failures, initializedChannels);
-            }
-        }
+        initializeConfiguredChannel(
+            "slack",
+            channelsConfig.slack() != null && channelsConfig.slack().enabled(),
+            channelsConfig.slack() != null
+                && TextUtils.hasText(channelsConfig.slack().botToken())
+                && TextUtils.hasText(channelsConfig.slack().appToken()),
+            "slack=bot_token and app_token are required when channel is enabled",
+            () -> new SlackChannel(channelsConfig.slack(), messageBus),
+            failures,
+            initializedChannels
+        );
 
-        // Initialize WhatsApp if enabled
-        if (config.channels().whatsapp() != null && config.channels().whatsapp().enabled()) {
-            if (!TextUtils.hasText(config.channels().whatsapp().bridgeUrl())) {
-                failures.add("whatsapp=bridge_url is required when channel is enabled");
-            } else {
-                initializeChannel("whatsapp", () -> new WhatsAppChannel(
-                    config.channels().whatsapp(),
-                    messageBus
-                ), failures, initializedChannels);
-            }
-        }
+        initializeConfiguredChannel(
+            "whatsapp",
+            channelsConfig.whatsapp() != null && channelsConfig.whatsapp().enabled(),
+            channelsConfig.whatsapp() != null && TextUtils.hasText(channelsConfig.whatsapp().bridgeUrl()),
+            "whatsapp=bridge_url is required when channel is enabled",
+            () -> new WhatsAppChannel(channelsConfig.whatsapp(), messageBus),
+            failures,
+            initializedChannels
+        );
 
         if (!failures.isEmpty()) {
             throw new IllegalStateException("Channel initialization failed: " + String.join("; ", failures));
@@ -111,6 +107,7 @@ public class ChannelManager {
         List<String> startedChannels = new ArrayList<>();
         List<String> failures = new ArrayList<>();
 
+        // Start each channel independently but keep global rollback behavior on first/any failure.
         channels.forEach((name, channel) -> {
             try {
                 lifecycleContext.throwIfCancelled();
@@ -181,11 +178,19 @@ public class ChannelManager {
         }
 
         try {
+            if (message.requestId() != null) {
+                MDC.put("requestId", message.requestId());
+            }
             channel.send(message);
             return true;
         } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             log.error("Failed to send outbound message to channel: {}", message.channel(), e);
             return false;
+        } finally {
+            MDC.remove("requestId");
         }
     }
 
@@ -239,6 +244,7 @@ public class ChannelManager {
     ) {
         try {
             Channel channel = factory.get();
+            // Keep initialization failures out of channels map until object creation succeeds.
             initializedChannels.put(name, channel);
             log.info("{} channel initialized", capitalize(name));
         } catch (Exception e) {
@@ -266,5 +272,24 @@ public class ChannelManager {
             return "";
         }
         return Character.toUpperCase(value.charAt(0)) + value.substring(1);
+    }
+
+    private void initializeConfiguredChannel(
+        String name,
+        boolean enabled,
+        boolean configured,
+        String missingConfigMessage,
+        Supplier<Channel> factory,
+        List<String> failures,
+        Map<String, Channel> initializedChannels
+    ) {
+        if (!enabled) {
+            return;
+        }
+        if (!configured) {
+            failures.add(missingConfigMessage);
+            return;
+        }
+        initializeChannel(name, factory, failures, initializedChannels);
     }
 }

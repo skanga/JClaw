@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Lightweight cooperative cancellation context inspired by Go's context.Context.
- * Contexts can be cancelled explicitly and/or via deadline timeout.
+ * Lightweight cooperative cancellation context. Contexts can be cancelled explicitly
+ * and/or via deadline timeout.
  */
 public final class ExecutionContext {
     private static final ExecutionContext NONE = new ExecutionContext(null, null, false);
@@ -50,6 +50,7 @@ public final class ExecutionContext {
         if (timeoutNanos <= 0) {
             timeoutNanos = 1;
         }
+        // Use the smallest positive timeout to avoid creating an immediate-expired deadline.
         long deadline = System.nanoTime() + timeoutNanos;
         return new ExecutionContext(null, deadline, true);
     }
@@ -103,6 +104,8 @@ public final class ExecutionContext {
         if (cancelled != null && cancelled.get()) {
             return true;
         }
+        // Deadline expiry and parent cancellation are also honored, enabling hierarchical
+        // cancellation behavior without requiring every component to propagate signals manually.
         if (hasDeadline && System.nanoTime() >= deadlineNanoTime) {
             return true;
         }

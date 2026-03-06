@@ -3,15 +3,13 @@ package com.jclaw.skills;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.util.HttpResponseReader;
-import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.OkHttpClients;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 
-import java.io.InputStream;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.Files;
@@ -39,12 +37,13 @@ public class SkillInstaller {
 
     private final Path workspace;
     private final Path builtinSkillsDirectory;
-    private final HttpClient httpClient;
+    private final OkHttpClient httpClient;
     private final String rawBaseUrl;
     private final String catalogUrl;
 
     public SkillInstaller(String workspace) {
-        this(Path.of(workspace), null, HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build(),
+        this(Path.of(workspace), null,
+            OkHttpClients.withTimeouts(REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT),
             DEFAULT_RAW_BASE_URL, DEFAULT_CATALOG_URL);
     }
 
@@ -52,7 +51,7 @@ public class SkillInstaller {
         this(
             Path.of(workspace),
             builtinSkillsDirectory == null ? null : Path.of(builtinSkillsDirectory),
-            HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build(),
+            OkHttpClients.withTimeouts(REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT),
             DEFAULT_RAW_BASE_URL,
             DEFAULT_CATALOG_URL
         );
@@ -61,7 +60,7 @@ public class SkillInstaller {
     SkillInstaller(
         Path workspace,
         Path builtinSkillsDirectory,
-        HttpClient httpClient,
+        OkHttpClient httpClient,
         String rawBaseUrl,
         String catalogUrl
     ) {
@@ -88,14 +87,15 @@ public class SkillInstaller {
         }
 
         String url = rawBaseUrl + "/" + repository + "/main/SKILL.md";
-        HttpResponse<InputStream> response = requestText(url);
-        String body = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            throw new IOException("failed to fetch skill: HTTP " + response.statusCode() + " " + body);
-        }
+        try (Response response = requestText(url)) {
+            String body = readResponseBody(response);
+            if (!response.isSuccessful()) {
+                throw new IOException("failed to fetch skill: HTTP " + response.code() + " " + body);
+            }
 
-        Files.createDirectories(skillDirectory);
-        Files.writeString(skillDirectory.resolve("SKILL.md"), body, StandardCharsets.UTF_8);
+            Files.createDirectories(skillDirectory);
+            Files.writeString(skillDirectory.resolve("SKILL.md"), body, StandardCharsets.UTF_8);
+        }
     }
 
     public void uninstall(String skillName) throws IOException {
@@ -125,16 +125,18 @@ public class SkillInstaller {
     }
 
     public List<AvailableSkill> listAvailableSkills() throws IOException, InterruptedException {
-        HttpResponse<InputStream> response = requestText(catalogUrl);
-        String body = readResponseBody(response);
-        if (response.statusCode() != 200) {
-            throw new IOException("failed to fetch skills list: HTTP " + response.statusCode() + " " + body);
-        }
+        try (Response response = requestText(catalogUrl)) {
+            String body = readResponseBody(response);
+            if (!response.isSuccessful()) {
+                throw new IOException("failed to fetch skills list: HTTP " + response.code() + " " + body);
+            }
 
-        try {
-            return MAPPER.readValue(body, new TypeReference<List<AvailableSkill>>() {});
-        } catch (Exception e) {
-            throw new IOException("failed to parse skills list: " + e.getMessage(), e);
+            try {
+                return MAPPER.readValue(body, new TypeReference<>() {
+                });
+            } catch (Exception e) {
+                throw new IOException("failed to parse skills list: " + e.getMessage(), e);
+            }
         }
     }
 
@@ -170,19 +172,25 @@ public class SkillInstaller {
         return builtin;
     }
 
-    private HttpResponse<InputStream> requestText(String url) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create(url))
-            .timeout(REQUEST_TIMEOUT)
-            .GET()
+    private Response requestText(String url) throws IOException {
+        Request request = new Request.Builder()
+            .url(url)
+            .get()
             .build();
-        return httpClient.send(request, HttpClientSupport.inputStreamBodyHandler(MAX_RESPONSE_BYTES));
+        return httpClient.newBuilder()
+            .callTimeout(REQUEST_TIMEOUT)
+            .readTimeout(REQUEST_TIMEOUT)
+            .connectTimeout(REQUEST_TIMEOUT)
+            .build()
+            .newCall(request)
+            .execute();
     }
 
-    private String readResponseBody(HttpResponse<InputStream> response) throws IOException {
-        try (InputStream stream = response == null ? null : response.body()) {
-            return HttpResponseReader.readBodyAsString(stream, MAX_RESPONSE_BYTES);
+    private String readResponseBody(Response response) throws IOException {
+        if (response == null) {
+            return "";
         }
+        return HttpResponseReader.readBodyAsString(response.body(), MAX_RESPONSE_BYTES);
     }
 
     private static String normalizeRepository(String repository) {

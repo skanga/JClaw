@@ -389,7 +389,7 @@ final class LangChainProviderSupport {
         try {
             JsonNode root = JsonMappers.json().readTree(argumentsJson);
             if (root != null && root.isObject()) {
-                return JsonMappers.json().convertValue(root, new TypeReference<Map<String, Object>>() {
+                return JsonMappers.json().convertValue(root, new TypeReference<>() {
                 });
             }
         } catch (Exception ignored) {
@@ -401,16 +401,18 @@ final class LangChainProviderSupport {
     }
 
     private static Map<String, Object> toArgumentsMap(Object arguments) {
-        if (arguments == null) {
-            return Map.of();
-        }
-
-        if (arguments instanceof Map<?, ?> rawMap) {
-            return toStringKeyMap(rawMap);
-        }
-
-        if (arguments instanceof String rawJson) {
-            return parseArgumentsJson(rawJson);
+        switch (arguments) {
+            case null -> {
+                return Map.of();
+            }
+            case Map<?, ?> rawMap -> {
+                return toStringKeyMap(rawMap);
+            }
+            case String rawJson -> {
+                return parseArgumentsJson(rawJson);
+            }
+            default -> {
+            }
         }
 
         Map<String, Object> fallback = new LinkedHashMap<>();
@@ -441,36 +443,37 @@ final class LangChainProviderSupport {
     }
 
     private static List<String> toStringList(Object value) {
-        if (value == null) {
-            return List.of();
-        }
-
-        if (value instanceof String[] stringArray) {
-            return Arrays.stream(stringArray)
-                .filter(TextUtils::hasText)
-                .toList();
-        }
-
-        if (value instanceof Object[] array) {
-            List<String> values = new ArrayList<>();
-            for (Object item : array) {
-                String asString = TextUtils.asString(item);
-                if (TextUtils.hasText(asString)) {
-                    values.add(asString);
-                }
+        switch (value) {
+            case null -> {
+                return List.of();
             }
-            return values;
-        }
-
-        if (value instanceof Iterable<?> iterable) {
-            List<String> values = new ArrayList<>();
-            for (Object item : iterable) {
-                String asString = TextUtils.asString(item);
-                if (TextUtils.hasText(asString)) {
-                    values.add(asString);
-                }
+            case String[] stringArray -> {
+                return Arrays.stream(stringArray)
+                        .filter(TextUtils::hasText)
+                        .toList();
             }
-            return values;
+            case Object[] array -> {
+                List<String> values = new ArrayList<>();
+                for (Object item : array) {
+                    String asString = TextUtils.asString(item);
+                    if (TextUtils.hasText(asString)) {
+                        values.add(asString);
+                    }
+                }
+                return values;
+            }
+            case Iterable<?> iterable -> {
+                List<String> values = new ArrayList<>();
+                for (Object item : iterable) {
+                    String asString = TextUtils.asString(item);
+                    if (TextUtils.hasText(asString)) {
+                        values.add(asString);
+                    }
+                }
+                return values;
+            }
+            default -> {
+            }
         }
 
         String singleValue = TextUtils.asString(value);

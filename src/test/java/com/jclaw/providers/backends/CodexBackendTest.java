@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.providers.backends.http.HttpJsonClient;
-import com.jclaw.providers.unified.UnifiedProviderRequest;
-import com.jclaw.providers.unified.UnifiedProviderResponse;
+import com.jclaw.providers.common.ProviderRequest;
+import com.jclaw.providers.common.ProviderResponse;
 import com.jclaw.runtime.ExecutionContext;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +41,7 @@ class CodexBackendTest {
             """
         );
 
-        CodexBackend backend = new CodexBackend(
+        CodexBackendGenerator backend = new CodexBackendGenerator(
             "https://chatgpt.com/backend-api/codex",
             "test-token",
             "acc-123",
@@ -90,8 +90,8 @@ class CodexBackendTest {
             """
         );
 
-        CodexBackend backend = new CodexBackend("https://chatgpt.com/backend-api/codex", "test-token", null, client);
-        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+        CodexBackendGenerator backend = new CodexBackendGenerator("https://chatgpt.com/backend-api/codex", "test-token", null, client);
+        ProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
 
         assertEquals("Checking weather.", response.content());
         assertEquals("tool_calls", response.stopReason());
@@ -119,8 +119,8 @@ class CodexBackendTest {
             """
         );
 
-        CodexBackend backend = new CodexBackend("https://chatgpt.com/backend-api/codex", "test-token", null, client);
-        UnifiedProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
+        CodexBackendGenerator backend = new CodexBackendGenerator("https://chatgpt.com/backend-api/codex", "test-token", null, client);
+        ProviderResponse response = backend.generate(sampleRequest(), ExecutionContext.none());
         assertEquals("max_tokens", response.stopReason());
     }
 
@@ -142,11 +142,11 @@ class CodexBackendTest {
             """
         );
         AtomicInteger calls = new AtomicInteger();
-        CodexBackend backend = new CodexBackend(
+        CodexBackendGenerator backend = new CodexBackendGenerator(
             "https://chatgpt.com/backend-api/codex",
             "static-token",
             "static-account",
-            () -> new CodexBackend.AuthToken(
+            () -> new CodexBackendGenerator.AuthToken(
                 "dynamic-token-" + calls.incrementAndGet(),
                 "dynamic-account"
             ),
@@ -162,14 +162,14 @@ class CodexBackendTest {
         assertEquals(2, calls.get());
     }
 
-    private static UnifiedProviderRequest sampleRequest() {
-        return new UnifiedProviderRequest(
+    private static ProviderRequest sampleRequest() {
+        return new ProviderRequest(
             List.of(
-                new UnifiedProviderRequest.RequestMessage("system", "You are helpful", List.of(), null),
-                new UnifiedProviderRequest.RequestMessage("user", "Hello", List.of(), null)
+                new ProviderRequest.RequestMessage("system", "You are helpful", List.of(), null),
+                new ProviderRequest.RequestMessage("user", "Hello", List.of(), null)
             ),
             List.of(
-                new UnifiedProviderRequest.RequestTool(
+                new ProviderRequest.RequestTool(
                     "get_weather",
                     "Get weather",
                     Map.of(

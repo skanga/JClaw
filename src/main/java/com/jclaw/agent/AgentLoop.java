@@ -1,5 +1,6 @@
 package com.jclaw.agent;
 
+import com.jclaw.agent.context.TrustPolicy;
 import com.jclaw.config.Config;
 import com.jclaw.cron.CronService;
 import com.jclaw.providers.LLMProvider;
@@ -7,11 +8,13 @@ import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.session.Message;
 import com.jclaw.session.SessionManager;
 import com.jclaw.tools.*;
+import com.jclaw.util.AuditLogger;
 import com.jclaw.util.ProviderErrors;
 import com.jclaw.util.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,16 +36,26 @@ public class AgentLoop {
     private final int maxIterations;
     private final int contextWindow;
     private final MessageTool messageTool;
+    private final String workspace;
+    private final boolean restrictToWorkspace;
     private final ContextBuilder contextBuilder;
+    private final TrustPolicy trustPolicy;
     private final Set<String> summarizing;
     private volatile MessageTool.SendCallback messageSendCallback;
 
     public AgentLoop(String workspace, Config config, LLMProvider provider) {
         this.provider = provider;
+        this.workspace = workspace;
+        this.restrictToWorkspace = config != null
+            && config.agents() != null
+            && config.agents().defaults() != null
+            && config.agents().defaults().restrictToWorkspace();
         this.sessionManager = new SessionManager(workspace);
         this.messageTool = new MessageTool();
-        this.toolRegistry = createToolRegistry(workspace, config, messageTool);
-        this.contextBuilder = new ContextBuilder(workspace, toolRegistry);
+        AuditLogger auditLogger = createAuditLogger(workspace, config);
+        this.toolRegistry = createToolRegistry(workspace, config, messageTool, auditLogger);
+        this.trustPolicy = TrustPolicy.fromConfig(config != null ? config.trust() : null);
+        this.contextBuilder = new ContextBuilder(workspace, toolRegistry, trustPolicy);
         this.maxIterations = config.agents() != null && config.agents().defaults() != null
             ? config.agents().defaults().maxToolIterations()
             : MAX_ITERATIONS;
@@ -53,11 +66,16 @@ public class AgentLoop {
         installAsyncCallbacks();
     }
 
-    private ToolRegistry createToolRegistry(String workspace, Config config, MessageTool messageTool) {
-        ToolRegistry registry = createBaseToolRegistry(workspace, config, messageTool);
+    private ToolRegistry createToolRegistry(
+        String workspace,
+        Config config,
+        MessageTool messageTool,
+        AuditLogger auditLogger
+    ) {
+        ToolRegistry registry = createBaseToolRegistry(workspace, config, messageTool, auditLogger);
 
         // Subagents run with the base registry only to avoid spawn/subagent recursion.
-        ToolRegistry subagentTools = createBaseToolRegistry(workspace, config, new MessageTool());
+        ToolRegistry subagentTools = createBaseToolRegistry(workspace, config, new MessageTool(), auditLogger);
 
         registry.register(new SpawnTool(provider, subagentTools));
         registry.register(new SubagentTool(provider, subagentTools, maxIterations(config)));
@@ -71,9 +89,14 @@ public class AgentLoop {
             : MAX_ITERATIONS;
     }
 
-    private ToolRegistry createBaseToolRegistry(String workspace, Config config, MessageTool messageTool) {
-        boolean restrict = config.agents().defaults().restrictToWorkspace();
-        ToolRegistry registry = new ToolRegistry();
+    private ToolRegistry createBaseToolRegistry(
+        String workspace,
+        Config config,
+        MessageTool messageTool,
+        AuditLogger auditLogger
+    ) {
+        boolean restrict = restrictToWorkspace;
+        ToolRegistry registry = new ToolRegistry(auditLogger);
 
         // Filesystem tools
         registry.register(new ReadFileTool(workspace, restrict));
@@ -96,6 +119,36 @@ public class AgentLoop {
         registry.register(messageTool);
 
         return registry;
+    }
+
+    private AuditLogger createAuditLogger(String workspace, Config config) {
+        if (config == null || config.audit() == null || !config.audit().enabled()) {
+            return null;
+        }
+
+        Path workspacePath = Path.of(workspace);
+        Path auditPath = resolveAuditPath(workspacePath, config.audit().path());
+        return new AuditLogger(
+            auditPath,
+            AuditLogger.DEFAULT_MAX_ARGUMENT_LENGTH,
+            java.time.Clock.systemUTC(),
+            config.audit().maxBytes()
+        );
+    }
+
+    private Path resolveAuditPath(Path workspacePath, String configuredPath) {
+        String normalized = resolveTilde(configuredPath);
+        if (!Path.of(normalized).isAbsolute()) {
+            return workspacePath.resolve(normalized).toAbsolutePath().normalize();
+        }
+        return Path.of(normalized).toAbsolutePath().normalize();
+    }
+
+    private String resolveTilde(String value) {
+        if (value != null && value.startsWith("~")) {
+            return System.getProperty("user.home") + value.substring(1);
+        }
+        return value;
     }
 
     private void registerTranscriptionTool(String workspace, ToolRegistry registry, Config config) {
@@ -147,7 +200,9 @@ public class AgentLoop {
         // Build runtime context messages (system + history + current user message)
         List<Message> history = sessionManager.getMessages(sessionKey);
         String summary = sessionManager.getSummary(sessionKey);
-        List<Message> messages = contextBuilder.buildMessages(history, summary, userMessage, sessionKey);
+        int summarizationRounds = sessionManager.getSummarizationRounds(sessionKey);
+        List<Message> messages = contextBuilder.buildMessages(history, summary, summarizationRounds,
+                userMessage, sessionKey);
 
         // Persist user message in session history
         sessionManager.addMessage(sessionKey, new Message("user", userMessage));
@@ -210,7 +265,7 @@ public class AgentLoop {
         setToolContext(effectiveChannel, effectiveChatId);
 
         String promptSessionKey = effectiveChannel + ":" + effectiveChatId;
-        List<Message> messages = contextBuilder.buildMessages(List.of(), "", userMessage, promptSessionKey);
+        List<Message> messages = contextBuilder.buildHeartbeatMessages(userMessage, promptSessionKey);
 
         String heartbeatSessionKey = "heartbeat";
         sessionManager.addMessage(heartbeatSessionKey, new Message("user", userMessage));
@@ -263,6 +318,8 @@ public class AgentLoop {
             iteration++;
             log.debug("LLM iteration {}/{}", iteration, maxIterations);
 
+            // Conversation alternates between assistant turns and tool-result turns:
+            // if tool calls are returned, each one must be executed and fed back before the next LLM step.
             // Call LLM with current messages and available tools
             LLMProvider.LLMResponse response = provider.generate(
                 workingMessages,
@@ -314,18 +371,21 @@ public class AgentLoop {
                 Tool tool = toolRegistry.getTool(toolCall.name());
                 ToolResult result;
 
-                if (tool != null) {
-                    try {
-                        Map<String, Object> arguments =
-                            toolCall.arguments() == null ? Map.of() : toolCall.arguments();
-                        result = tool.execute(arguments, requestContext);
-                    } catch (Exception e) {
-                        log.error("Tool execution failed: {}", toolCall.name(), e);
-                        result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
-                    }
-                } else {
-                    log.warn("Tool not found: {}", toolCall.name());
-                    result = ToolResult.error("Tool not found: " + toolCall.name());
+                try {
+                    Map<String, Object> arguments = toolCall.arguments() == null ? Map.of() : toolCall.arguments();
+                    String[] sessionContext = parseSessionContext(sessionKey);
+                    result = toolRegistry.executeWithContext(
+                        toolCall.name(),
+                        arguments,
+                        sessionContext[0],
+                        sessionContext[1],
+                        sessionKey,
+                        toolCall.id(),
+                        requestContext
+                    );
+                } catch (Exception e) {
+                    log.error("Tool execution failed: {}", toolCall.name(), e);
+                    result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
                 }
 
                 // Note: ForUser content is NOT saved to session (matches Go behavior)
@@ -354,6 +414,8 @@ public class AgentLoop {
                 }
 
                 log.debug("Tool {} result for LLM: {}", toolCall.name(), truncate(contentForLLM, 150));
+                log.debug("Tool {} trust score: {}", toolCall.name(),
+                        String.format("%.2f", trustPolicy.toolTrustFor(toolCall.name())));
 
                 // Add tool result message to conversation (LLM context)
                 Message toolResultMsg = new Message(
@@ -437,7 +499,7 @@ public class AgentLoop {
         if (cronService == null) {
             return;
         }
-        toolRegistry.register(new CronTool(cronService));
+        toolRegistry.register(new CronTool(cronService, workspace, restrictToWorkspace));
     }
 
     private void updateToolContexts(String sessionKey) {
@@ -446,15 +508,19 @@ public class AgentLoop {
             return;
         }
 
+        String[] sessionContext = parseSessionContext(sessionKey);
+        setToolContext(sessionContext[0], sessionContext[1]);
+    }
+
+    private String[] parseSessionContext(String sessionKey) {
         int separator = sessionKey.indexOf(':');
         if (separator <= 0 || separator == sessionKey.length() - 1) {
-            setToolContext("cli", "default");
-            return;
+            return new String[] {"cli", "default"};
         }
 
         String channel = sessionKey.substring(0, separator);
         String chatId = sessionKey.substring(separator + 1);
-        setToolContext(channel, chatId);
+        return new String[] {channel, chatId};
     }
 
     private void setToolContext(String channel, String chatId) {
@@ -529,6 +595,8 @@ public class AgentLoop {
         int tokenEstimate = estimateTokens(history);
         int threshold = contextWindow * 75 / 100;
 
+        // Offload summarization only when history is large enough to threaten context budget,
+        // and ensure only one summarizer runs per session at a time.
         if (history.size() <= SUMMARY_HISTORY_THRESHOLD && tokenEstimate <= threshold) {
             return;
         }

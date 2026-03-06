@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AgentLoopTest {
     @Test
-    void testAgentLoopCreation(@TempDir Path tempDir) {
+    void agentLoopCreation(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         // Create mock provider
         LLMProvider mockProvider = (messages, tools) ->

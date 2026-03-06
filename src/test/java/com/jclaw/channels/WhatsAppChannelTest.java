@@ -36,7 +36,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testChannelName() {
+    void channelName() {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -48,7 +48,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testInitiallyNotRunning() {
+    void initiallyNotRunning() {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -60,7 +60,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testAllowlistConfiguration() {
+    void allowlistConfiguration() {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -73,7 +73,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessagePublishesAllowedMessage() throws InterruptedException {
+    void handleInboundMessagePublishesAllowedMessage() throws InterruptedException {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -107,7 +107,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageSkipsNonMessageType() throws InterruptedException {
+    void handleInboundMessageSkipsNonMessageType() throws InterruptedException {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -130,7 +130,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageIgnoresInvalidJson() throws InterruptedException {
+    void handleInboundMessageIgnoresInvalidJson() throws InterruptedException {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("123456")),
             messageBus
@@ -141,7 +141,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testParseMediaUrlsFromArrayAndText() throws Exception {
+    void parseMediaUrlsFromArrayAndText() throws Exception {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -158,7 +158,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testParseMediaUrlsFromNonTextOrArrayReturnsEmpty() throws Exception {
+    void parseMediaUrlsFromNonTextOrArrayReturnsEmpty() throws Exception {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -171,7 +171,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageQueueFullNotifiesSocket() throws Exception {
+    void handleInboundMessageQueueFullNotifiesSocket() throws Exception {
         MessageBus limitedBus = new MessageBus(1);
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", List.of("123456")),
@@ -203,7 +203,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageSkipsNotificationWhenQueueFullAndSocketMissing() throws InterruptedException {
+    void handleInboundMessageSkipsNotificationWhenQueueFullAndSocketMissing() throws InterruptedException {
         MessageBus limitedBus = new MessageBus(1);
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", List.of("123456")),
@@ -231,7 +231,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageSkipsUnallowlistedSender() throws Exception {
+    void handleInboundMessageSkipsUnallowlistedSender() throws Exception {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -256,7 +256,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testHandleInboundMessageAcceptsSenderWithoutAtSymbolForAllowlist() throws InterruptedException {
+    void handleInboundMessageAcceptsSenderWithoutAtSymbolForAllowlist() throws InterruptedException {
         Config.WhatsAppConfig config = new Config.WhatsAppConfig(
             true,
             "ws://localhost:8080/whatsapp",
@@ -285,7 +285,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testSendWithoutSocketLogsAndReturns() {
+    void sendWithoutSocketLogsAndReturns() {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -298,7 +298,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testSendReturnsFalseFromSocketSendIsHandled() {
+    void sendReturnsFalseFromSocketSendIsHandled() {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -315,7 +315,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testSendClearsClosedSocketReferenceBeforeDispatching() {
+    void sendClearsClosedSocketReferenceBeforeDispatching() {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -336,7 +336,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testClearWebSocketOnlyClearsMatchingSocket() {
+    void clearWebSocketOnlyClearsMatchingSocket() {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus
@@ -358,7 +358,7 @@ class WhatsAppChannelTest {
     }
 
     @Test
-    void testStopClosesSocketAndStopsRunning() {
+    void stopClosesSocketAndStopsRunning() {
         WhatsAppChannel channel = new WhatsAppChannel(
             new Config.WhatsAppConfig(true, "ws://localhost:8080/whatsapp", Arrays.asList("x")),
             messageBus

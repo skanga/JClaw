@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ServicesIntegrationTest {
 
     @Test
-    void testMessageBusIntegration() throws Exception {
+    void messageBusIntegration() throws Exception {
         MessageBus bus = new MessageBus();
 
         // Register handler
@@ -54,7 +54,7 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testCronServiceIntegration(@TempDir Path tempDir) throws Exception {
+    void cronServiceIntegration(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron.json");
         AtomicInteger execCount = new AtomicInteger(0);
 
@@ -93,7 +93,7 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testHeartbeatServiceIntegration(@TempDir Path tempDir) throws Exception {
+    void heartbeatServiceIntegration(@TempDir Path tempDir) throws Exception {
         AtomicInteger heartbeatCalls = new AtomicInteger(0);
 
         HeartbeatService service = new HeartbeatService(
@@ -120,7 +120,7 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testHeartbeatChannelDelivery(@TempDir Path tempDir) throws Exception {
+    void heartbeatChannelDelivery(@TempDir Path tempDir) throws Exception {
         MessageBus bus = new MessageBus();
         StateManager stateManager = new StateManager(tempDir.toString());
 
@@ -154,7 +154,7 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testStateManagerIntegration(@TempDir Path tempDir) throws Exception {
+    void stateManagerIntegration(@TempDir Path tempDir) throws Exception {
         StateManager state1 = new StateManager(tempDir.toString());
 
         // Set state
@@ -171,7 +171,7 @@ class ServicesIntegrationTest {
     }
 
     @Test
-    void testFullWorkflow(@TempDir Path tempDir) throws Exception {
+    void fullWorkflow(@TempDir Path tempDir) throws Exception {
         // Create message bus
         MessageBus bus = new MessageBus();
 

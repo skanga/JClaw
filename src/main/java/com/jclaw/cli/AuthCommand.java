@@ -4,7 +4,6 @@ import com.jclaw.auth.AuthStore;
 import com.jclaw.auth.OpenAIOAuthService;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
-import com.jclaw.util.TextUtils;
 
 import java.io.IOException;
 import java.time.ZoneId;
@@ -116,7 +115,10 @@ public final class AuthCommand {
         }
 
         if ("openai".equals(p) && (token == null || token.isBlank())) {
-            OpenAIOAuthService oauthService = new OpenAIOAuthService();
+            Config.ProviderInfo openaiProvider = config.providers() == null ? null : config.providers().openai();
+            OpenAIOAuthService oauthService = new OpenAIOAuthService(
+                OpenAIOAuthService.openAIOAuthConfig(openaiProvider)
+            );
             AuthStore.AuthCredential credential = useDeviceCode
                 ? oauthService.loginDeviceCode()
                 : oauthService.loginBrowser();
@@ -247,6 +249,7 @@ public final class AuthCommand {
             proxy(provider),
             authMethod,
             connectMode(provider),
+            oauthClientId(provider),
             allowDangerousPermissions(provider)
         );
     }
@@ -258,6 +261,7 @@ public final class AuthCommand {
             proxy(provider),
             null,
             connectMode(provider),
+            oauthClientId(provider),
             allowDangerousPermissions(provider)
         );
     }
@@ -276,5 +280,9 @@ public final class AuthCommand {
 
     private static boolean allowDangerousPermissions(Config.ProviderInfo provider) {
         return provider != null && provider.allowDangerousPermissions();
+    }
+
+    private static String oauthClientId(Config.ProviderInfo provider) {
+        return provider == null ? null : provider.oauthClientId();
     }
 }

@@ -7,12 +7,30 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 
 public class DefaultProcessRunner implements ProcessRunner {
+    private static final int MAX_OUTPUT_CHARS = 1_024 * 1_024;
+    private static final Duration HARD_TIMEOUT = Duration.ofMinutes(5);
+    private final long hardTimeoutMillis;
+
+    public DefaultProcessRunner() {
+        this(HARD_TIMEOUT);
+    }
+
+    public DefaultProcessRunner(Duration hardTimeout) {
+        Duration normalized = hardTimeout == null ? HARD_TIMEOUT : hardTimeout;
+        long timeoutMillis = normalized.toMillis();
+        if (timeoutMillis <= 0) {
+            throw new IllegalArgumentException("hardTimeout must be > 0");
+        }
+        this.hardTimeoutMillis = timeoutMillis;
+    }
+
     @Override
     public ProcessResult run(
         String command,
@@ -44,16 +62,30 @@ public class DefaultProcessRunner implements ProcessRunner {
         StringBuilder stdout = new StringBuilder();
         StringBuilder stderr = new StringBuilder();
 
+        // Read both streams asynchronously so output does not block process completion.
         Thread stdoutReader = startReader(process.getInputStream(), stdout);
         Thread stderrReader = startReader(process.getErrorStream(), stderr);
 
+        long hardDeadlineAtMillis = System.currentTimeMillis() + hardTimeoutMillis;
         boolean finished = false;
         while (!finished) {
             if (effectiveContext.isCancelled()) {
                 process.destroyForcibly();
                 throw new CancellationException(effectiveContext.cancellationReason());
             }
-            finished = process.waitFor(200, TimeUnit.MILLISECONDS);
+
+            long hardRemainingMillis = hardDeadlineAtMillis - System.currentTimeMillis();
+            long contextRemainingMillis = effectiveContext.remainingMillis();
+            long waitMillis = Math.min(200L, Math.min(hardRemainingMillis, contextRemainingMillis));
+            if (waitMillis <= 0) {
+                process.destroyForcibly();
+                throw new CancellationException(
+                    effectiveContext.remainingMillis() <= 0 ? effectiveContext.cancellationReason() : "process timeout exceeded"
+                );
+            }
+
+            // Poll process completion with small waits to honor cancellation quickly.
+            finished = process.waitFor(waitMillis, TimeUnit.MILLISECONDS);
         }
 
         try {
@@ -73,12 +105,24 @@ public class DefaultProcessRunner implements ProcessRunner {
                 String line;
                 while ((line = bufferedReader.readLine()) != null) {
                     synchronized (destination) {
-                        destination.append(line).append("\n");
+                        appendToBuffer(destination, line);
+                        appendToBuffer(destination, "\n");
                     }
                 }
             } catch (Exception ignored) {
                 // Stream closes on process completion/cancellation.
             }
         });
+    }
+
+    private static void appendToBuffer(StringBuilder destination, String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        if (destination.length() >= MAX_OUTPUT_CHARS) {
+            return;
+        }
+        int remaining = MAX_OUTPUT_CHARS - destination.length();
+        destination.append(text, 0, Math.min(text.length(), remaining));
     }
 }

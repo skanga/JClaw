@@ -27,13 +27,14 @@ public final class CronCommand {
         }
 
         Config config = CliUtils.loadConfigOrThrow();
+        // Persist schedule metadata under workspace/cron/jobs.json to survive restarts.
         String storePath = Path.of(config.workspacePath(), "cron", "jobs.json").toString();
         CronService cron = new CronService(storePath, job -> "cli");
 
         try {
             switch (args[1].toLowerCase(Locale.ROOT)) {
                 case "list" -> runList(cron);
-                case "add" -> runAdd(cron, args);
+                case "add" -> runAdd(cron, config, args);
                 case "remove" -> {
                     if (args.length < 3) {
                         System.out.println("Usage: jclaw cron remove <jobId>");
@@ -86,12 +87,22 @@ public final class CronCommand {
         }
 
         if (payload.command() != null && !payload.command().isBlank()) {
-            ToolResult commandResult = execTool.execute(Map.of("command", payload.command()));
+            if (execTool == null) {
+                return "Error executing scheduled command '" + payload.command() + "': ExecTool is not configured";
+            }
+            String command = payload.command();
+            String validationError = execTool.validateCommand(command);
+            if (validationError != null) {
+                return "Error executing scheduled command '" + command + "': " + validationError;
+            }
+
+            // Command payload is executed through ExecTool directly (not via LLM).
+            ToolResult commandResult = execTool.execute(Map.of("command", command));
             String message = !commandResult.isError()
-                ? "Scheduled command '" + payload.command() + "' executed:\n" + commandResult.forLLM()
-                : "Error executing scheduled command '" + payload.command() + "': " + commandResult.forLLM();
+                ? "Scheduled command '" + command + "' executed:\n" + commandResult.forLLM()
+                : "Error executing scheduled command '" + command + "': " + commandResult.forLLM();
             if (bus != null) {
-                bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null));
+                bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null, null));
             }
             return message;
         }
@@ -102,8 +113,9 @@ public final class CronCommand {
         }
 
         if (payload.deliver()) {
+            // deliver=true means enqueue on outbound bus (if available) instead of local processDirect.
             if (bus != null) {
-                bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null));
+                bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null, null));
                 return message;
             }
             return agent.processDirect(message, "cron:" + job.id());
@@ -126,6 +138,7 @@ public final class CronCommand {
         if (TextUtils.hasText(configuredChannel)) {
             return configuredChannel;
         }
+        // Fallback to current state when command didn't explicitly pass a channel.
         return state != null ? state.getLastChannel() : null;
     }
 
@@ -133,7 +146,12 @@ public final class CronCommand {
         if (TextUtils.hasText(configuredTo)) {
             return configuredTo;
         }
-        return state != null ? state.getLastChatID() : null;
+        if (state == null) {
+            return null;
+        }
+        // Fallback to the last known chat target for background runs without overrides.
+        String lastChatId = state.getLastChatID();
+        return lastChatId == null || lastChatId.isBlank() ? null : lastChatId;
     }
 
     // --- CLI subcommands ---
@@ -172,7 +190,7 @@ public final class CronCommand {
         }
     }
 
-    private static void runAdd(CronService cron, String[] args) {
+    private static void runAdd(CronService cron, Config config, String[] args) {
         String name = null;
         String message = null;
         String command = null;
@@ -182,6 +200,7 @@ public final class CronCommand {
         String channel = null;
         String to = null;
         boolean deleteAfterRun = false;
+        ExecTool execTool = new ExecTool(config.workspacePath(), true);
         boolean deliver = false;
 
         for (int i = 2; i < args.length; i++) {
@@ -229,16 +248,24 @@ public final class CronCommand {
         if ((message == null || message.isBlank()) && (command == null || command.isBlank())) {
             throw new IllegalArgumentException("cron add requires --message or --command");
         }
+        if (command != null && !command.isBlank()) {
+            String validationError = execTool.validateCommand(command);
+            if (validationError != null) {
+                throw new IllegalArgumentException(validationError);
+            }
+        }
         if (atSeconds == null && everySeconds == null && (cronExpr == null || cronExpr.isBlank())) {
             throw new IllegalArgumentException("cron add requires one of --at, --every, or --cron");
         }
         int scheduleCount = (atSeconds != null ? 1 : 0)
             + (everySeconds != null ? 1 : 0)
             + ((cronExpr != null && !cronExpr.isBlank()) ? 1 : 0);
+        // Enforce exactly one schedule style to avoid ambiguous "next run" interpretation.
         if (scheduleCount > 1) {
             throw new IllegalArgumentException("only one of --at, --every, or --cron is allowed");
         }
         if (deleteAfterRun && atSeconds == null) {
+            // delete-after-run only applies to one-shot (at) jobs, not recurring schedules.
             throw new IllegalArgumentException("--delete-after-run is only valid with --at");
         }
 

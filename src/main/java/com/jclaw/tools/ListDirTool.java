@@ -6,6 +6,9 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import static com.jclaw.util.TextUtils.hasText;
+import static com.jclaw.util.TextUtils.resolvePathInWorkspace;
+
 public class ListDirTool implements Tool {
     private final Path workspace;
     private final boolean restrictToWorkspace;
@@ -42,12 +45,11 @@ public class ListDirTool implements Tool {
     @Override
     public ToolResult execute(Map<String, Object> args) {
         try {
-            String pathStr = (String) args.get("path");
-            Path targetPath = resolvePath(pathStr);
-
-            if (restrictToWorkspace && !targetPath.startsWith(workspace)) {
-                return ToolResult.error("Path is outside working directory");
+            String pathStr = args == null ? null : (String) args.get("path");
+            if (!hasText(pathStr)) {
+                return ToolResult.error("path is required and must be a string");
             }
+            Path targetPath = resolvePathInWorkspace(pathStr, workspace, restrictToWorkspace);
 
             if (!Files.exists(targetPath)) {
                 return ToolResult.error("Directory not found: " + pathStr);
@@ -72,13 +74,5 @@ public class ListDirTool implements Tool {
         } catch (Exception e) {
             return ToolResult.error("Failed to list directory: " + e.getMessage());
         }
-    }
-
-    private Path resolvePath(String pathStr) {
-        Path path = Path.of(pathStr);
-        if (path.isAbsolute()) {
-            throw new IllegalArgumentException("absolute paths are not allowed");
-        }
-        return workspace.resolve(path).toAbsolutePath().normalize();
     }
 }

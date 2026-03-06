@@ -38,33 +38,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MainTest {
     @Test
-    void testMainClassExists() {
+    void mainClassExists() {
         assertNotNull(Main.class);
     }
 
     @Test
-    void testVersionConstantExists() throws Exception {
+    void versionConstantExists() throws Exception {
         var field = Main.class.getDeclaredField("VERSION");
         assertNotNull(field);
         assertEquals(String.class, field.getType());
     }
 
     @Test
-    void testParseAgentCommandOptionsRejectsUnknownFlag() {
+    void parseAgentCommandOptionsRejectsUnknownFlag() {
         Exception error = assertThrows(IllegalArgumentException.class,
             () -> CliUtils.parseAgentCommandOptions(new String[]{"agent", "--unknown"}));
         assertTrue(error.getMessage().contains("Unknown option"));
     }
 
     @Test
-    void testParseAgentCommandOptionsRequiresValueForMessage() {
+    void parseAgentCommandOptionsRequiresValueForMessage() {
         Exception error = assertThrows(IllegalArgumentException.class,
             () -> CliUtils.parseAgentCommandOptions(new String[]{"agent", "--message"}));
         assertTrue(error.getMessage().contains("requires a value"));
     }
 
     @Test
-    void testParseAgentCommandOptionsAcceptsDebugFlag() {
+    void parseAgentCommandOptionsAcceptsDebugFlag() {
         CliUtils.AgentCommandOptions options = CliUtils.parseAgentCommandOptions(
             new String[]{"agent", "--debug", "--message", "hello"});
         assertTrue(options.debug());
@@ -72,27 +72,27 @@ class MainTest {
     }
 
     @Test
-    void testParseGatewayCommandOptionsAcceptsDebugFlag() {
+    void parseGatewayCommandOptionsAcceptsDebugFlag() {
         CliUtils.GatewayCommandOptions options = CliUtils.parseGatewayCommandOptions(
             new String[]{"gateway", "--debug"});
         assertTrue(options.debug());
     }
 
     @Test
-    void testParseGatewayCommandOptionsRejectsUnknownFlag() {
+    void parseGatewayCommandOptionsRejectsUnknownFlag() {
         Exception error = assertThrows(IllegalArgumentException.class,
             () -> CliUtils.parseGatewayCommandOptions(new String[]{"gateway", "--unknown"}));
         assertTrue(error.getMessage().contains("Unknown option"));
     }
 
     @Test
-    void testHelpIncludesSkillsCommand() {
+    void helpIncludesSkillsCommand() {
         String output = captureOutput(() -> Main.main(new String[]{}));
         assertTrue(output.contains("skills     Manage skills"));
     }
 
     @Test
-    void testSkillsCommandWithoutSubcommandPrintsSkillsHelp() {
+    void skillsCommandWithoutSubcommandPrintsSkillsHelp() {
         String output = captureOutput(() -> Main.main(new String[]{"skills"}));
         assertTrue(output.contains("skills list"));
         assertTrue(output.contains("skills install <github-repo>"));
@@ -100,20 +100,20 @@ class MainTest {
     }
 
     @Test
-    void testSkillsCommandHelpFlagPrintsSkillsHelp() {
+    void skillsCommandHelpFlagPrintsSkillsHelp() {
         String output = captureOutput(() -> Main.main(new String[]{"skills", "--help"}));
         assertTrue(output.contains("skills list"));
         assertTrue(output.contains("skills show <name>"));
     }
 
     @Test
-    void testAuthHelpIncludesDeviceCodeOption() {
+    void authHelpIncludesDeviceCodeOption() {
         String output = captureOutput(() -> Main.main(new String[]{"auth", "--help"}));
         assertTrue(output.contains("--device-code"));
     }
 
     @Test
-    void testAuthStatusShowsNoAuthenticatedProvidersMessage(@TempDir Path tempDir) throws Exception {
+    void authStatusShowsNoAuthenticatedProvidersMessage(@TempDir Path tempDir) throws Exception {
         Path authStore = tempDir.resolve("auth.json");
         Path configPath = tempDir.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -128,7 +128,7 @@ class MainTest {
     }
 
     @Test
-    void testAuthStatusShowsLifecycleDetails(@TempDir Path tempDir) throws Exception {
+    void authStatusShowsLifecycleDetails(@TempDir Path tempDir) throws Exception {
         Path authStore = tempDir.resolve("auth.json");
         Path configPath = tempDir.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -170,7 +170,7 @@ class MainTest {
     }
 
     @Test
-    void testRunStatusReportsMissingConfig(@TempDir Path tempDir) throws Exception {
+    void runStatusReportsMissingConfig(@TempDir Path tempDir) throws Exception {
         String output = runWithIsolatedHome(tempDir, null, () ->
             captureOutputChecked(() -> Main.main(new String[]{"status"}))
         );
@@ -178,7 +178,7 @@ class MainTest {
     }
 
     @Test
-    void testRunStatusPrintsSummary(@TempDir Path tempDir) throws Exception {
+    void runStatusPrintsSummary(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Files.createDirectories(workspace);
         Files.writeString(workspace.resolve("HEARTBEAT.md"), "- check status");
@@ -236,7 +236,7 @@ class MainTest {
     }
 
     @Test
-    void testResolveWorkspaceFromConfigOrDefault(@TempDir Path tempDir) throws Exception {
+    void resolveWorkspaceFromConfigOrDefault(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path goodConfig = home.resolve("good.json");
         Path badConfig = home.resolve("bad.json");
@@ -272,7 +272,7 @@ class MainTest {
     }
 
     @Test
-    void testCopyPathCopiesFilesAndSkipsMissing(@TempDir Path tempDir) throws Exception {
+    void copyPathCopiesFilesAndSkipsMissing(@TempDir Path tempDir) throws Exception {
         Path source = tempDir.resolve("source");
         Path nested = source.resolve("a/b.txt");
         Files.createDirectories(nested.getParent());
@@ -288,7 +288,7 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateDryRunCopiesOnly(@TempDir Path tempDir) throws Exception {
+    void runMigrateDryRunCopiesOnly(@TempDir Path tempDir) throws Exception {
         Path source = tempDir.resolve("source-home");
         Path target = tempDir.resolve("target-home");
         Path sourceWorkspace = source.resolve("source-ws");
@@ -332,14 +332,14 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateRejectsConfigAndWorkspaceOnlyTogether() {
+    void runMigrateRejectsConfigAndWorkspaceOnlyTogether() {
         assertThrows(IllegalArgumentException.class, () ->
             MigrateCommand.run(new String[]{"migrate", "--config-only", "--workspace-only", "--source-home", "a", "--target-home", "b"})
         );
     }
 
     @Test
-    void testAuthLoginTokenStoresCredential(@TempDir Path tempDir) throws Exception {
+    void authLoginTokenStoresCredential(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path configPath = home.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -364,7 +364,7 @@ class MainTest {
     }
 
     @Test
-    void testAuthLoginDeviceCodeIsOpenAiOnly(@TempDir Path tempDir) throws Exception {
+    void authLoginDeviceCodeIsOpenAiOnly(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path configPath = home.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -380,7 +380,7 @@ class MainTest {
     }
 
     @Test
-    void testAuthLogoutProviderClearsCredential(@TempDir Path tempDir) throws Exception {
+    void authLogoutProviderClearsCredential(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path configPath = home.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -402,7 +402,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsUnknownSubcommandPrintsUsage(@TempDir Path tempDir) throws Exception {
+    void skillsUnknownSubcommandPrintsUsage(@TempDir Path tempDir) throws Exception {
         Files.createDirectories(tempDir.resolve(".jclaw"));
         ConfigLoader.save(tempDir.resolve(".jclaw").resolve("config.json"), ConfigLoader.createDefault());
 
@@ -414,7 +414,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsInstallRequiresRepoArg(@TempDir Path tempDir) throws Exception {
+    void skillsInstallRequiresRepoArg(@TempDir Path tempDir) throws Exception {
         Files.createDirectories(tempDir.resolve(".jclaw"));
         ConfigLoader.save(tempDir.resolve(".jclaw").resolve("config.json"), ConfigLoader.createDefault());
 
@@ -425,7 +425,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsShowMissingSkill(@TempDir Path tempDir) throws Exception {
+    void skillsShowMissingSkill(@TempDir Path tempDir) throws Exception {
         Files.createDirectories(tempDir.resolve(".jclaw"));
         ConfigLoader.save(tempDir.resolve(".jclaw").resolve("config.json"), ConfigLoader.createDefault());
 
@@ -436,7 +436,7 @@ class MainTest {
     }
 
     @Test
-    void testCronHelpAndListNoJobs(@TempDir Path tempDir) throws Exception {
+    void cronHelpAndListNoJobs(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         createBaseConfigForCron(tempDir, workspace);
 
@@ -454,7 +454,7 @@ class MainTest {
     }
 
     @Test
-    void testCronUnknownSubcommandShowsHelp(@TempDir Path tempDir) throws Exception {
+    void cronUnknownSubcommandShowsHelp(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         createBaseConfigForCron(tempDir, workspace);
 
@@ -466,7 +466,7 @@ class MainTest {
     }
 
     @Test
-    void testCronAddListRemoveEnableDisableCycle(@TempDir Path tempDir) throws Exception {
+    void cronAddListRemoveEnableDisableCycle(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         createBaseConfigForCron(tempDir, workspace);
 
@@ -500,7 +500,7 @@ class MainTest {
     }
 
     @Test
-    void testCronAddRequiresPayloadOrSchedule(@TempDir Path tempDir) throws Exception {
+    void cronAddRequiresPayloadOrSchedule(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         createBaseConfigForCron(tempDir, workspace);
 
@@ -511,7 +511,7 @@ class MainTest {
     }
 
     @Test
-    void testResolveCronPayloadReturnsMessageWhenAvailable() {
+    void resolveCronPayloadReturnsMessageWhenAvailable() {
         CronJob.CronPayload withMessage = new CronJob.CronPayload("manual", "hello", null, false, null, null);
         CronJob withPayload = new CronJob(
             "1", "job", true, null, withMessage, null, 0L, 0L, false
@@ -529,7 +529,7 @@ class MainTest {
     }
 
     @Test
-    void testPickDeliveryChannelAndRecipientDefaults() throws Exception {
+    void pickDeliveryChannelAndRecipientDefaults() throws Exception {
         StateManager state = new StateManager(System.getProperty("java.io.tmpdir"));
         state.setLastChannel("state-channel");
         state.setLastChatID("state-chat");
@@ -546,7 +546,7 @@ class MainTest {
     }
 
     @Test
-    void testShouldRecordLastChannel() {
+    void shouldRecordLastChannel() {
         assertFalse(GatewayCommand.shouldRecordLastChannel(null));
         assertFalse(GatewayCommand.shouldRecordLastChannel(""));
         assertFalse(GatewayCommand.shouldRecordLastChannel("cli"));
@@ -556,7 +556,7 @@ class MainTest {
     }
 
     @Test
-    void testExecuteCronJobBranches(@TempDir Path tempDir) throws Exception {
+    void executeCronJobBranches(@TempDir Path tempDir) throws Exception {
         MessageBus bus = new MessageBus();
         StateManager state = new StateManager(tempDir.toString());
         ExecTool execTool = new ExecTool(tempDir.toString(), false);
@@ -570,8 +570,11 @@ class MainTest {
             "job-1", "message", true, null, messageOnly, null, 0L, 0L, false
         );
 
+        String command = System.getProperty("os.name").toLowerCase().contains("win")
+            ? "cmd /c echo command"
+            : "echo command";
         CronJob.CronPayload withCommand = new CronJob.CronPayload(
-            "manual", null, "echo command", true, "telegram", "chat-456"
+            "manual", null, command, true, "telegram", "chat-456"
         );
         CronJob jobWithCommand = new CronJob(
             "job-2", "command", true, null, withCommand, null, 0L, 0L, false
@@ -594,7 +597,7 @@ class MainTest {
         Mockito.verify(agent, Mockito.times(1)).processDirect("Hello from cron", "cron:job-1");
 
         String commandResult = CronCommand.executeCronJob(agent, bus, null, execTool, jobWithCommand);
-        assertTrue(commandResult.contains("Scheduled command 'echo command' executed"));
+        assertTrue(commandResult.contains("Scheduled command '" + command + "' executed"));
 
         var outbound = bus.subscribeOutbound(200, TimeUnit.MILLISECONDS);
         assertNotNull(outbound);
@@ -603,14 +606,37 @@ class MainTest {
     }
 
     @Test
-    void testMainUnknownCommandShowsHelp() {
+    void mainUnknownCommandShowsHelp() {
         String output = captureOutput(() -> Main.main(new String[]{"mystery-command"}));
         assertTrue(output.contains("Unknown command: mystery-command"));
         assertTrue(output.contains("Commands:"));
     }
 
     @Test
-    void testMainAgentWithoutConfigReportsFailure(@TempDir Path tempDir) throws Exception {
+    void mainErrorPathSanitizesMojibakeAndControlCharacters() {
+        String output = captureOutput(() ->
+            Main.main(new String[]{ "\u00E2\u20AC\u0153bad\u0007cmd\u00E2\u20AC\u009D" })
+        );
+        assertTrue(output.contains("Unknown command: \"badcmd\""));
+        assertFalse(output.contains("\u0007"));
+        assertFalse(output.contains("\u0000"));
+        assertFalse(output.contains("\u00E2"));
+        assertFalse(output.contains("\u20AC"));
+        assertFalse(output.contains("\u0153"));
+    }
+
+    @Test
+    void mainUnknownCommandMessageIsSanitized() {
+        String output = captureOutput(() -> Main.main(new String[]{ "\u00E2\u20AC\u0153bad\u00E2\u20AC\u009D" }));
+        assertTrue(output.contains("Unknown command: \"bad\""));
+        assertFalse(output.contains("\u00E2"));
+        assertFalse(output.contains("\u20AC"));
+        assertFalse(output.contains("\u0153"));
+        assertTrue(output.contains("Commands:"));
+    }
+
+    @Test
+    void mainAgentWithoutConfigReportsFailure(@TempDir Path tempDir) throws Exception {
         String output = runWithIsolatedHome(tempDir, null, () ->
             captureOutputChecked(() -> Main.main(new String[]{"agent", "--message", "hello"}))
         );
@@ -619,7 +645,7 @@ class MainTest {
     }
 
     @Test
-    void testMainGatewayWithoutConfigReportsFailure(@TempDir Path tempDir) throws Exception {
+    void mainGatewayWithoutConfigReportsFailure(@TempDir Path tempDir) throws Exception {
         String output = runWithIsolatedHome(tempDir, null, () ->
             captureOutputChecked(() -> Main.main(new String[]{"gateway", "--debug"}))
         );
@@ -628,21 +654,21 @@ class MainTest {
     }
 
     @Test
-    void testEnableDebugModeSetsLoggerProperties() {
+    void enableDebugModeSetsLoggerProperties() {
         String output = captureOutput(CliUtils::enableDebugMode);
         assertEquals("debug", System.getProperty("org.slf4j.simpleLogger.defaultLogLevel"));
         assertTrue(output.contains("Debug mode enabled"));
     }
 
     @Test
-    void testMainAuthUnknownSubcommandShowsHelp() {
+    void mainAuthUnknownSubcommandShowsHelp() {
         String output = captureOutput(() -> Main.main(new String[]{"auth", "dance"}));
         assertTrue(output.contains("auth status"));
         assertTrue(output.contains("auth login --provider <name>"));
     }
 
     @Test
-    void testMainVersionAliases() {
+    void mainVersionAliases() {
         String version = Main.VERSION;
         assertTrue(captureOutput(() -> Main.main(new String[]{"version"})).contains("jclaw " + version));
         assertTrue(captureOutput(() -> Main.main(new String[]{"--version"})).contains("jclaw " + version));
@@ -650,7 +676,7 @@ class MainTest {
     }
 
     @Test
-    void testHasTextUtility() {
+    void hasTextUtility() {
         assertFalse(TextUtils.hasText(null));
         assertFalse(TextUtils.hasText(""));
         assertFalse(TextUtils.hasText("  "));
@@ -658,7 +684,7 @@ class MainTest {
     }
 
     @Test
-    void testExpandHomeAndNullHandling() {
+    void expandHomeAndNullHandling() {
         Path home = Path.of(System.getProperty("user.home"));
         assertEquals(home, CliUtils.expandHome(null));
         assertEquals(home, CliUtils.expandHome("~"));
@@ -668,7 +694,7 @@ class MainTest {
     }
 
     @Test
-    void testPrintMigrateHelp() {
+    void printMigrateHelp() {
         String output = captureOutput(MigrateCommand::printHelp);
         assertTrue(output.contains("Usage: jclaw migrate [options]"));
         assertTrue(output.contains("--dry-run"));
@@ -677,7 +703,7 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateHelp() throws Exception {
+    void runMigrateHelp() throws Exception {
         String output = runWithIsolatedHome(Path.of("."), null, () ->
             captureOutputChecked(() -> MigrateCommand.run(new String[]{"migrate", "--help"}))
         );
@@ -685,7 +711,7 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateConfigOnlyCopiesConfigOnly(@TempDir Path tempDir) throws Exception {
+    void runMigrateConfigOnlyCopiesConfigOnly(@TempDir Path tempDir) throws Exception {
         Path source = tempDir.resolve("source");
         Path target = tempDir.resolve("target");
         Path sourceWorkspace = source.resolve("source-workspace");
@@ -724,7 +750,7 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateWorkspaceOnlyCopiesWorkspaceOnly(@TempDir Path tempDir) throws Exception {
+    void runMigrateWorkspaceOnlyCopiesWorkspaceOnly(@TempDir Path tempDir) throws Exception {
         Path source = tempDir.resolve("source");
         Path target = tempDir.resolve("target");
         Path sourceWorkspace = source.resolve("source-workspace");
@@ -763,7 +789,7 @@ class MainTest {
     }
 
     @Test
-    void testRunMigrateAbortsWithoutForce(@TempDir Path tempDir) throws Exception {
+    void runMigrateAbortsWithoutForce(@TempDir Path tempDir) throws Exception {
         Path source = tempDir.resolve("source");
         Path target = tempDir.resolve("target");
         Path sourceWorkspace = source.resolve("workspace");
@@ -801,7 +827,7 @@ class MainTest {
     }
 
     @Test
-    void testResolveBuiltinSkillsDirectoryUsesCandidate(@TempDir Path tempDir) {
+    void resolveBuiltinSkillsDirectoryUsesCandidate(@TempDir Path tempDir) {
         Path globalDir = tempDir.resolve(".jclaw");
         Path candidate = globalDir.resolve("jclaw").resolve("skills");
         try { Files.createDirectories(candidate.resolve("weather")); } catch (IOException e) { fail(e); }
@@ -818,7 +844,7 @@ class MainTest {
     }
 
     @Test
-    void testSetProviderCredentialsCoversAllProviders() {
+    void setProviderCredentialsCoversAllProviders() {
         Config base = ConfigLoader.createDefault();
 
         String[] providerNames = {"anthropic", "openai", "openrouter", "groq", "zhipu", "gemini", "vllm", "nvidia"};
@@ -847,7 +873,7 @@ class MainTest {
     }
 
     @Test
-    void testSetProviderCredentialsRejectsUnsupportedProvider() {
+    void setProviderCredentialsRejectsUnsupportedProvider() {
         assertThrows(
             IllegalArgumentException.class,
             () -> AuthCommand.setProviderCredentials(ConfigLoader.createDefault(), "deepseek", "token", "method")
@@ -855,7 +881,7 @@ class MainTest {
     }
 
     @Test
-    void testClearAllProviderCredentialsPreservesMetadata() {
+    void clearAllProviderCredentialsPreservesMetadata() {
         Config.ProvidersConfig providers = new Config.ProvidersConfig(
             new Config.ProviderInfo("anthropic-key", "https://anthropic", "a-proxy", "auth", "connect", false),
             new Config.ProviderInfo("openai-key", "https://openai", "o-proxy", "auth", "connect", false),
@@ -897,7 +923,7 @@ class MainTest {
     }
 
     @Test
-    void testAuthLoginAnthropicReadsTokenFromStdin(@TempDir Path tempDir) throws Exception {
+    void authLoginAnthropicReadsTokenFromStdin(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path configPath = home.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -922,7 +948,7 @@ class MainTest {
     }
 
     @Test
-    void testAuthLogoutAllClearsCredentials(@TempDir Path tempDir) throws Exception {
+    void authLogoutAllClearsCredentials(@TempDir Path tempDir) throws Exception {
         Path home = tempDir;
         Path configPath = home.resolve(".jclaw").resolve("config.json");
         Files.createDirectories(configPath.getParent());
@@ -974,7 +1000,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsListShowsInstalledSkills(@TempDir Path tempDir) throws Exception {
+    void skillsListShowsInstalledSkills(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Path skillPath = workspace.resolve("skills").resolve("weather");
         Files.createDirectories(skillPath);
@@ -1009,7 +1035,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsListBuiltinAndInstallBuiltinFromLocalDirectory(@TempDir Path tempDir) throws Exception {
+    void skillsListBuiltinAndInstallBuiltinFromLocalDirectory(@TempDir Path tempDir) throws Exception {
         Path workspace = tempDir.resolve("workspace");
         Path builtin = tempDir.resolve(".jclaw").resolve("jclaw").resolve("skills").resolve("weather");
         Files.createDirectories(builtin);
@@ -1053,7 +1079,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsInstallAndRemoveCommandsInvokeInstaller() throws IOException, InterruptedException {
+    void skillsInstallAndRemoveCommandsInvokeInstaller() throws IOException, InterruptedException {
         SkillInstaller installer = Mockito.mock(SkillInstaller.class);
 
         String installOutput = captureOutput(() -> SkillsCommand.installCmd(installer, "owner/weather"));
@@ -1066,7 +1092,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsInstallCommandReportsError() throws IOException, InterruptedException {
+    void skillsInstallCommandReportsError() throws IOException, InterruptedException {
         SkillInstaller installer = Mockito.mock(SkillInstaller.class);
         Mockito.doThrow(new RuntimeException("boom")).when(installer).installFromGitHub("owner/weather");
 
@@ -1078,7 +1104,7 @@ class MainTest {
     }
 
     @Test
-    void testSkillsListBuiltinAndSearchCommands() throws IOException, InterruptedException {
+    void skillsListBuiltinAndSearchCommands() throws IOException, InterruptedException {
         SkillInstaller installer = Mockito.mock(SkillInstaller.class);
 
         Mockito.when(installer.listBuiltinSkills()).thenReturn(List.of());

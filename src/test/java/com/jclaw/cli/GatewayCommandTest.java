@@ -8,12 +8,15 @@ import com.jclaw.channels.Channel;
 import com.jclaw.channels.ChannelManager;
 import com.jclaw.channels.TranscriberAwareChannel;
 import com.jclaw.config.Config;
+import com.jclaw.config.ConfigLoader;
 import com.jclaw.gateway.GatewayService;
 import com.jclaw.heartbeat.HeartbeatService;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.cron.CronService;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.state.StateManager;
 import com.jclaw.voice.GroqTranscriber;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -96,6 +100,37 @@ class GatewayCommandTest {
 
         assertNotNull(transcriber);
         assertTrue(transcriber.isAvailable());
+    }
+
+    @Test
+    void createMessageBusUsesConfiguredCapacities() {
+        Config base = Config.createDefault();
+        Config.GatewayBus bus = new Config.GatewayBus(200, 300);
+        Config.GatewayConfig gw = new Config.GatewayConfig(
+            base.gateway().host(),
+            base.gateway().port(),
+            base.gateway().auth(),
+            base.gateway().rateLimit(),
+            base.gateway().tls(),
+            base.gateway().maxWebSocketConnections(),
+            base.gateway().allowInsecureHttp(),
+            base.gateway().trustProxy(),
+            base.gateway().trustedHops(),
+            bus
+        );
+        Config config = base.withGateway(gw);
+
+        MessageBus messageBus = GatewayCommand.createMessageBus(config);
+        assertEquals(200, messageBus.inboundCapacity());
+        assertEquals(300, messageBus.outboundCapacity());
+    }
+
+    @Test
+    void createMessageBusFallsBackToDefaults() {
+        Config config = ConfigLoader.createDefault();
+        MessageBus messageBus = GatewayCommand.createMessageBus(config);
+        assertEquals(MessageBus.DEFAULT_QUEUE_CAPACITY, messageBus.inboundCapacity());
+        assertEquals(MessageBus.DEFAULT_QUEUE_CAPACITY, messageBus.outboundCapacity());
     }
 
     @Test
@@ -398,11 +433,50 @@ class GatewayCommandTest {
         Object outboundLoop = invokeStartOutboundLoop(gateway, channels, bus, running);
         assertTrue(bus.publishOutbound(new OutboundMessage("cli", "chat", "hello", null)));
         assertTrue(bus.publishOutbound(new OutboundMessage("http", "chat", "status", null)));
+        assertTrue(bus.publishOutbound(new OutboundMessage("discord", "chat", "allowed", null)));
 
         verify(gateway, never()).sendToSession(anyString(), anyString());
-        assertEquals(0, drainOutboundMessages(bus, 3_000));
-        verify(channels, never()).dispatchOutboundOrThrow(any(OutboundMessage.class));
+        verify(channels, timeout(3_000).times(1)).dispatchOutboundOrThrow(
+            new OutboundMessage("discord", "chat", "allowed", null)
+        );
+        verify(channels, timeout(3_000).times(0)).dispatchOutboundOrThrow(
+            new OutboundMessage("cli", "chat", "hello", null)
+        );
+        verify(channels, timeout(3_000).times(0)).dispatchOutboundOrThrow(
+            new OutboundMessage("http", "chat", "status", null)
+        );
         awaitLoopAndClear(outboundLoop, running);
+    }
+
+    @Test
+    void startOutboundLoopWritesFailedMessageToDeadLetter(@TempDir Path workspace) throws Exception {
+        GatewayService gateway = mock(GatewayService.class);
+        ChannelManager channels = mock(ChannelManager.class);
+        when(channels.dispatchOutboundOrThrow(any(OutboundMessage.class))).thenThrow(new IllegalStateException("boom"));
+        MessageBus bus = new MessageBus(10);
+        AtomicBoolean running = new AtomicBoolean(true);
+        Path deadLetterPath = workspace.resolve("dead-letter-outbound.jsonl");
+
+        Object outboundLoop = invokeStartOutboundLoop(gateway, channels, bus, running, deadLetterPath);
+        assertTrue(bus.publishOutbound(new OutboundMessage("discord", "chat-1", "dispatched", Map.of("retryable", true))));
+
+        long deadline = System.currentTimeMillis() + 2_000;
+        while (System.currentTimeMillis() < deadline && !Files.exists(deadLetterPath)) {
+            Thread.sleep(25);
+        }
+        awaitLoopAndClear(outboundLoop, running);
+
+        assertTrue(Files.exists(deadLetterPath));
+        String line = Files.readAllLines(deadLetterPath).get(0);
+        JsonNode deadLetter = JsonMappers.json().readTree(line);
+        assertEquals("discord", deadLetter.get("channel").asText());
+        assertEquals("chat-1", deadLetter.get("chatId").asText());
+        assertEquals("dispatched", deadLetter.get("content").asText());
+        assertEquals("boom", deadLetter.get("errorMessage").asText());
+        assertEquals(3, deadLetter.get("attempts").asInt());
+        assertEquals("true", deadLetter.get("metadata").get("retryable").asText());
+        assertEquals("java.lang.IllegalStateException", deadLetter.get("errorType").asText());
+        assertNotNull(deadLetter.get("failedAt"));
     }
 
     @Test
@@ -433,7 +507,7 @@ class GatewayCommandTest {
         invokeAwaitLoopTermination(null, "null");
     }
 
-    @Test
+        @Test
     void awaitLoopTerminationReturnsWhenInterruptedByCaller() throws Exception {
         CountDownLatch latch = new CountDownLatch(1);
         Object loopHandle = createLoopHandle(null, latch);
@@ -648,15 +722,30 @@ class GatewayCommandTest {
         MessageBus bus,
         AtomicBoolean running
     ) throws Exception {
+        Path deadLetterPath = Path.of(
+            System.getProperty("java.io.tmpdir"),
+            "jclaw-dead-letter-" + System.nanoTime() + ".jsonl"
+        );
+        return invokeStartOutboundLoop(gateway, channels, bus, running, deadLetterPath);
+    }
+
+    private static Object invokeStartOutboundLoop(
+        GatewayService gateway,
+        ChannelManager channels,
+        MessageBus bus,
+        AtomicBoolean running,
+        Path deadLetterPath
+    ) throws Exception {
         Method method = GatewayCommand.class.getDeclaredMethod(
             "startOutboundLoop",
             GatewayService.class,
             ChannelManager.class,
             MessageBus.class,
-            AtomicBoolean.class
+            AtomicBoolean.class,
+            Path.class
         );
         method.setAccessible(true);
-        return method.invoke(null, gateway, channels, bus, running);
+        return method.invoke(null, gateway, channels, bus, running, deadLetterPath);
     }
 
     private static void invokeAwaitLoopTermination(Object loopHandle, String label) throws Exception {
@@ -683,18 +772,6 @@ class GatewayCommandTest {
             }
         }
         return null;
-    }
-
-    private static int drainOutboundMessages(MessageBus bus, long timeoutMs) throws InterruptedException {
-        int drained = 0;
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            OutboundMessage outbound = bus.subscribeOutbound(25, TimeUnit.MILLISECONDS);
-            if (outbound != null) {
-                drained++;
-            }
-        }
-        return drained;
     }
 
     private static void awaitDroppedOutboundCount(MessageBus bus, long expectedCount, long timeoutMs)

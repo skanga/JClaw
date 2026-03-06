@@ -50,7 +50,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testEmptyAllowlistAllowsEveryone() {
+    void emptyAllowlistAllowsEveryone() {
         MessageBus bus = new MessageBus();
         TestChannel channel = new TestChannel(bus, Collections.emptyList());
 
@@ -60,7 +60,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testNullAllowlistAllowsEveryone() {
+    void nullAllowlistAllowsEveryone() {
         MessageBus bus = new MessageBus();
         TestChannel channel = new TestChannel(bus, null);
 
@@ -69,7 +69,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistWithUserIdMatches() {
+    void allowlistWithUserIdMatches() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Arrays.asList("user123", "user456");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -79,7 +79,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistWithUserIdRejects() {
+    void allowlistWithUserIdRejects() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Arrays.asList("user123", "user456");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -89,7 +89,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistWithUsernameMatches() {
+    void allowlistWithUsernameMatches() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Arrays.asList("@john", "@jane");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -99,7 +99,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistWithUsernameRejects() {
+    void allowlistWithUsernameRejects() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Arrays.asList("@john", "@jane");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -109,7 +109,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistWithMixedIdAndUsername() {
+    void allowlistWithMixedIdAndUsername() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Arrays.asList("user123", "@jane");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -123,7 +123,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistPrefersUserIdOverUsername() {
+    void allowlistPrefersUserIdOverUsername() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("user123");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -133,7 +133,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testAllowlistFallsBackToUsername() {
+    void allowlistFallsBackToUsername() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("@john");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -143,7 +143,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testCompoundSenderMatchesNumericAllowlist() {
+    void compoundSenderMatchesNumericAllowlist() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("123456");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -152,7 +152,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testCompoundSenderMatchesUsernameAllowlist() {
+    void compoundSenderMatchesUsernameAllowlist() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("@alice");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -161,7 +161,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testNumericSenderMatchesLegacyCompoundAllowlist() {
+    void numericSenderMatchesLegacyCompoundAllowlist() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("123456|alice");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -170,7 +170,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testNonMatchingCompoundSenderDenied() {
+    void nonMatchingCompoundSenderDenied() {
         MessageBus bus = new MessageBus();
         List<String> allowFrom = Collections.singletonList("123456");
         TestChannel channel = new TestChannel(bus, allowFrom);
@@ -179,7 +179,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testIsRunningInitiallyFalse() {
+    void isRunningInitiallyFalse() {
         MessageBus bus = new MessageBus();
         TestChannel channel = new TestChannel(bus, null);
 
@@ -187,7 +187,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testIsRunningAfterStart() {
+    void isRunningAfterStart() {
         MessageBus bus = new MessageBus();
         TestChannel channel = new TestChannel(bus, null);
 
@@ -196,7 +196,7 @@ class AbstractChannelTest {
     }
 
     @Test
-    void testIsRunningAfterStop() {
+    void isRunningAfterStop() {
         MessageBus bus = new MessageBus();
         TestChannel channel = new TestChannel(bus, null);
 

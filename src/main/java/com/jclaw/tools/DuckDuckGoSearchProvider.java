@@ -5,6 +5,7 @@ import okhttp3.Request;
 import okhttp3.Response;
 import com.jclaw.util.HttpResponseReader;
 import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.OkHttpClients;
 
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -25,7 +26,7 @@ public class DuckDuckGoSearchProvider implements SearchProvider {
 
     public DuckDuckGoSearchProvider() {
         this.client = HttpClientSupport.applyResponseLimits(
-            new OkHttpClient.Builder()
+            OkHttpClients.pooledBuilder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .callTimeout(10, TimeUnit.SECONDS),

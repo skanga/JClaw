@@ -13,8 +13,6 @@ import org.telegram.telegrambots.meta.api.objects.photo.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.User;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-class TelegramChannelTest {
+    class TelegramChannelTest {
 
     private static OkHttpClient getTelegramClient(Config.TelegramConfig config) throws Exception {
         TelegramChannel channel = new TelegramChannel(config, new MessageBus());
@@ -47,7 +45,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testConfiguredProxyIsAppliedToTelegramHttpClient() throws Exception {
+    void configuredProxyIsAppliedToTelegramHttpClient() throws Exception {
         Config.TelegramConfig config = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -58,7 +56,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testConfiguredProxyWithoutPortUsesDefaultPortByScheme() throws Exception {
+    void configuredProxyWithoutPortUsesDefaultPortByScheme() throws Exception {
         Config.TelegramConfig config = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -69,7 +67,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testSocks5hProxyIsMappedToSocksType() throws Exception {
+    void socks5hProxyIsMappedToSocksType() throws Exception {
         Config.TelegramConfig config = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -80,7 +78,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testUnsupportedTelegramProxySchemeIsRejected() {
+    void unsupportedTelegramProxySchemeIsRejected() {
         Config.TelegramConfig config = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -92,7 +90,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testProxyWithoutHostIsRejected() {
+    void proxyWithoutHostIsRejected() {
         Config.TelegramConfig config = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -104,7 +102,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testConfiguredProxyIsStrippedOfUnsupportedKeys() {
+    void configuredProxyIsStrippedOfUnsupportedKeys() {
         Map<String, String> cases = Map.of(
             "http://127.0.0.1:7890?foo=bar",
             "7890",
@@ -128,7 +126,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testHttpsAndSocksProxiesDefaultToExpectedPorts() throws Exception {
+    void httpsAndSocksProxiesDefaultToExpectedPorts() throws Exception {
         Config.TelegramConfig https = new Config.TelegramConfig(
             true,
             "123456:ABCDEF",
@@ -147,7 +145,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testInlineKeyboardBuilderParsesTextOnlyRowsAndSkipsInvalidButtons() throws Exception {
+    void inlineKeyboardBuilderParsesTextOnlyRowsAndSkipsInvalidButtons() throws Exception {
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
             new MessageBus()
@@ -158,43 +156,43 @@ class TelegramChannelTest {
             List.of(Map.of("not", "button"))
         );
 
-        Object result = invokeBuildInlineKeyboard(channel, payload);
+        Object result = channel.buildInlineKeyboardForTest(payload);
         assertNotNull(result);
         assertTrue(result instanceof InlineKeyboardMarkup);
         assertEquals(1, ((InlineKeyboardMarkup) result).getKeyboard().size());
     }
 
     @Test
-    void testTranscribeAudioContentHelperHandlesAvailableAndUnavailableTranscriber() throws Exception {
+    void transcribeAudioContentHelperHandlesAvailableAndUnavailableTranscriber() throws Exception {
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
             new MessageBus()
         );
 
-        assertNull(invokeTranscribeAudioContent(channel, "local-voice", "voice"));
+        assertEquals("[voice]", channel.transcribeAudioContentForTest("local-voice", "voice"));
 
         GroqTranscriber unavailable = mock(GroqTranscriber.class);
         when(unavailable.isAvailable()).thenReturn(false);
         channel.setTranscriber(unavailable);
-        assertNull(invokeTranscribeAudioContent(channel, "local-voice", "voice"));
+        assertEquals("[voice]", channel.transcribeAudioContentForTest("local-voice", "voice"));
 
         GroqTranscriber available = mock(GroqTranscriber.class);
         when(available.isAvailable()).thenReturn(true);
         when(available.transcribe("local-voice"))
             .thenReturn(new GroqTranscriber.TranscriptionResult("talk", "en", 1.0));
         channel.setTranscriber(available);
-        assertEquals("[voice transcription: talk]", invokeTranscribeAudioContent(channel, "local-voice", "voice"));
+        assertEquals("[voice transcription: talk]", channel.transcribeAudioContentForTest("local-voice", "voice"));
 
         when(available.transcribe("bad-voice")).thenThrow(new IllegalStateException("down"));
-        assertEquals("[voice (transcription failed)]", invokeTranscribeAudioContent(channel, "bad-voice", "voice"));
+        assertEquals("[voice (transcription failed)]", channel.transcribeAudioContentForTest("bad-voice", "voice"));
 
         when(available.transcribe("empty-voice"))
             .thenReturn(new GroqTranscriber.TranscriptionResult("  ", "en", 1.0));
-        assertEquals("[voice]", invokeTranscribeAudioContent(channel, "empty-voice", "voice"));
+        assertEquals("[voice]", channel.transcribeAudioContentForTest("empty-voice", "voice"));
     }
 
     @Test
-    void testHandleUpdatePublishesTextMessageToInboundBus() throws Exception {
+    void handleUpdatePublishesTextMessageToInboundBus() throws Exception {
         MessageBus bus = new MessageBus();
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
@@ -203,7 +201,7 @@ class TelegramChannelTest {
         setBotForTests(channel);
 
         Update update = createTextUpdate("42", "alice", 100L, "hello");
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         var inbound = bus.consumeInbound(1, TimeUnit.SECONDS);
         assertNotNull(inbound);
@@ -214,7 +212,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testHandleUpdateSkipsUpdateWithoutMessage() throws Exception {
+    void handleUpdateSkipsUpdateWithoutMessage() throws Exception {
         MessageBus bus = new MessageBus();
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
@@ -224,12 +222,12 @@ class TelegramChannelTest {
         Update update = mock(Update.class);
         when(update.hasMessage()).thenReturn(false);
 
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
         assertNull(bus.consumeInbound(100, TimeUnit.MILLISECONDS));
     }
 
     @Test
-    void testHandleUpdateSkipsWhenMessageHasNoProcessableContent() throws Exception {
+    void handleUpdateSkipsWhenMessageHasNoProcessableContent() throws Exception {
         MessageBus bus = new MessageBus();
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
@@ -254,13 +252,13 @@ class TelegramChannelTest {
         when(message.hasVideo()).thenReturn(false);
         when(message.hasAudio()).thenReturn(false);
 
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         assertNull(bus.consumeInbound(100, TimeUnit.MILLISECONDS));
     }
 
     @Test
-    void testHandleUpdatePublishesPhotoMessageContent() throws Exception {
+    void handleUpdatePublishesPhotoMessageContent() throws Exception {
         MessageBus bus = new MessageBus();
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
@@ -284,7 +282,7 @@ class TelegramChannelTest {
         when(photo.getFileSize()).thenReturn(321);
         when(update.getMessage().getPhoto()).thenReturn(List.of(photo));
 
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         var inbound = bus.consumeInbound(1, TimeUnit.SECONDS);
         assertNotNull(inbound);
@@ -298,7 +296,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testHandleUpdatePublishesDocumentContentWithCaption() throws Exception {
+    void handleUpdatePublishesDocumentContentWithCaption() throws Exception {
         MessageBus bus = new MessageBus();
         TelegramChannel channel = new TelegramChannel(
             new Config.TelegramConfig(true, "123", "", List.of()),
@@ -323,7 +321,7 @@ class TelegramChannelTest {
         when(update.getMessage().getDocument()).thenReturn(document);
         when(update.getMessage().getCaption()).thenReturn("notes");
 
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         var inbound = bus.consumeInbound(1, TimeUnit.SECONDS);
         assertNotNull(inbound);
@@ -332,7 +330,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testHandleUpdateUsesPlaceholderEditWhenBusyAndPlaceholderAvailable() throws Exception {
+    void handleUpdateUsesPlaceholderEditWhenBusyAndPlaceholderAvailable() throws Exception {
         MessageBus bus = new MessageBus(1);
         assertTrue(bus.publishInbound(new com.jclaw.bus.InboundMessage(
             "telegram", "seed", "99", "seed", null, "telegram:99", null
@@ -346,7 +344,7 @@ class TelegramChannelTest {
         setPlaceholder(channel, "99", 77);
 
         Update update = createTextUpdate("11", "alice", 99L, "full");
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         assertTrue(countInvocations(botClient, "editMessage") >= 1);
         var inbound = bus.consumeInbound(200, TimeUnit.MILLISECONDS);
@@ -356,7 +354,7 @@ class TelegramChannelTest {
     }
 
     @Test
-    void testHandleUpdateNotifiesBusyWhenInboundQueueIsFull() throws Exception {
+    void handleUpdateNotifiesBusyWhenInboundQueueIsFull() throws Exception {
         MessageBus bus = new MessageBus(1);
         assertTrue(bus.publishInbound(new com.jclaw.bus.InboundMessage(
             "telegram", "seed", "seed", "seed", null, "telegram:seed", null
@@ -368,31 +366,13 @@ class TelegramChannelTest {
         Object botClient = setBotForTests(channel);
 
         Update update = createTextUpdate("7", "bob", 101L, "full");
-        invokeHandleUpdate(channel, update);
+        channel.handleUpdateForTest(update);
 
         assertTrue(countInvocations(botClient, "sendMessage") >= 1);
         var inbound = bus.consumeInbound(200, TimeUnit.MILLISECONDS);
         assertNotNull(inbound);
         assertEquals("seed", inbound.senderId());
         assertNull(bus.consumeInbound(100, TimeUnit.MILLISECONDS));
-    }
-
-    private static Object invokeBuildInlineKeyboard(TelegramChannel channel, Object keyboardPayload) throws Exception {
-        Method method = TelegramChannel.class.getDeclaredMethod("buildInlineKeyboard", Object.class);
-        method.setAccessible(true);
-        return method.invoke(channel, keyboardPayload);
-    }
-
-    private static String invokeTranscribeAudioContent(TelegramChannel channel, String path, String label) throws Exception {
-        Method method = TelegramChannel.class.getDeclaredMethod("transcribeAudioContent", String.class, String.class);
-        method.setAccessible(true);
-        return (String) method.invoke(channel, path, label);
-    }
-
-    private static void invokeHandleUpdate(TelegramChannel channel, Update update) throws Exception {
-        Method method = TelegramChannel.class.getDeclaredMethod("handleUpdate", Update.class);
-        method.setAccessible(true);
-        method.invoke(channel, update);
     }
 
     private static Update createTextUpdate(String senderId, String username, long chatId, String content) {
@@ -460,20 +440,13 @@ class TelegramChannelTest {
     private static Object setBotForTests(TelegramChannel channel) throws Exception {
         Class<?> wrapperType = Class.forName("com.jclaw.channels.TelegramChannel$TelegramBotWrapper");
         Object botWrapper = mock(wrapperType);
-
-        Field botField = TelegramChannel.class.getDeclaredField("bot");
-        botField.setAccessible(true);
-        botField.set(channel, botWrapper);
+        channel.setBotForTests(botWrapper);
 
         return botWrapper;
     }
 
-    private static void setPlaceholder(TelegramChannel channel, String chatId, int messageId) throws Exception {
-        Field placeholdersField = TelegramChannel.class.getDeclaredField("placeholders");
-        placeholdersField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Integer> placeholders = (Map<String, Integer>) placeholdersField.get(channel);
-        placeholders.put(chatId, messageId);
+    private static void setPlaceholder(TelegramChannel channel, String chatId, int messageId) {
+        channel.putPlaceholderForTest(chatId, messageId);
     }
 
     private static long countInvocations(Object target, String methodName) {

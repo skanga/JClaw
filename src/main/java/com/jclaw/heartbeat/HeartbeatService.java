@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.Executors;
@@ -24,6 +23,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeartbeatService {
     private static final Logger log = LoggerFactory.getLogger(HeartbeatService.class);
+    private static final int MAX_HEARTBEAT_LOG_LENGTH = 512;
     private static final int MIN_INTERVAL_MINUTES = 5;
     private static final int DEFAULT_INTERVAL_MINUTES = 30;
     private static final DateTimeFormatter TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -37,6 +37,7 @@ public class HeartbeatService {
     private ScheduledExecutorService scheduler;
     private volatile boolean running;
     private volatile boolean stopped;
+    private final Object lifecycleLock = new Object();
 
     @FunctionalInterface
     public interface HeartbeatHandler {
@@ -45,6 +46,7 @@ public class HeartbeatService {
 
     public HeartbeatService(String workspace, int intervalMinutes, boolean enabled, HeartbeatHandler handler) {
         this.workspace = workspace;
+        // Enforce a floor to avoid excessive heartbeat churn and clamp invalid/empty values.
         this.intervalMinutes = Math.max(intervalMinutes > 0 ? intervalMinutes : DEFAULT_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES);
         this.enabled = enabled;
         this.handler = handler;
@@ -66,45 +68,60 @@ public class HeartbeatService {
             return;
         }
 
-        if (running) {
-            log.info("Heartbeat service already running");
-            return;
+        synchronized (lifecycleLock) {
+            // Ensure we don't create multiple schedulers for the same service instance.
+            if (running) {
+                log.info("Heartbeat service already running");
+                return;
+            }
+
+            stopped = false;
+            ScheduledExecutorService localScheduler = Executors.newSingleThreadScheduledExecutor();
+
+            try {
+                // First heartbeat after 1 second to catch immediate startup opportunities,
+                // then periodic fixed-rate scheduling for regular checks.
+                localScheduler.schedule(this::executeHeartbeat, 1, TimeUnit.SECONDS);
+                localScheduler.scheduleAtFixedRate(
+                    this::executeHeartbeat,
+                    intervalMinutes,
+                    intervalMinutes,
+                    TimeUnit.MINUTES
+                );
+
+                scheduler = localScheduler;
+                running = true;
+                log.info("Heartbeat service started (interval: {} minutes)", intervalMinutes);
+            } catch (RuntimeException e) {
+                localScheduler.shutdownNow();
+                throw e;
+            }
         }
-
-        stopped = false;
-        scheduler = Executors.newSingleThreadScheduledExecutor();
-        running = true;
-
-        // First heartbeat after 1 second, then periodic
-        scheduler.schedule(this::executeHeartbeat, 1, TimeUnit.SECONDS);
-        scheduler.scheduleAtFixedRate(
-            this::executeHeartbeat,
-            intervalMinutes,
-            intervalMinutes,
-            TimeUnit.MINUTES
-        );
-
-        log.info("Heartbeat service started (interval: {} minutes)", intervalMinutes);
     }
 
     public void stop() {
-        if (!running) {
-            return;
+        ScheduledExecutorService activeScheduler;
+
+        synchronized (lifecycleLock) {
+            if (!running) {
+                return;
+            }
+            running = false;
+            stopped = true;
+            activeScheduler = scheduler;
+            scheduler = null;
         }
 
-        running = false;
-        stopped = true;
-        if (scheduler != null) {
-            scheduler.shutdownNow();
+        if (activeScheduler != null) {
+            activeScheduler.shutdownNow();
             try {
-                if (!scheduler.awaitTermination(2, TimeUnit.SECONDS)) {
-                    scheduler.shutdownNow();
+                if (!activeScheduler.awaitTermination(2, TimeUnit.SECONDS)) {
+                    activeScheduler.shutdownNow();
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                scheduler.shutdownNow();
+                activeScheduler.shutdownNow();
             }
-            scheduler = null;
         }
 
         log.info("Heartbeat service stopped");
@@ -131,6 +148,8 @@ public class HeartbeatService {
         }
 
         try {
+            // Resolve last routing context lazily from state to keep heartbeats going even
+            // when explicit runtime routing info is not provided.
             String channel = stateManager != null ? stateManager.getLastChannel() : null;
             String chatId = stateManager != null ? stateManager.getLastChatID() : null;
 
@@ -148,21 +167,18 @@ public class HeartbeatService {
                     log.debug("Heartbeat handler error details: {}", result.error().getClass().getName());
                     log.debug("Heartbeat handler error message: {}", result.error().getMessage());
                 }
-                logToFile("ERROR", "Heartbeat error: " + errorMessage);
                 return;
             }
 
             if (result.async()) {
                 String asyncMessage = !result.forLLM().isBlank() ? result.forLLM() : "background task started";
                 log.info("Async heartbeat task started: {}", asyncMessage);
-                logToFile("INFO", "Heartbeat async: " + asyncMessage);
                 return;
             }
 
             if (result.silent()) {
                 String silentMessage = !result.forLLM().isBlank() ? result.forLLM() : "Heartbeat completed silently";
                 log.info("Heartbeat OK - silent");
-                logToFile("INFO", "Heartbeat completed: " + silentMessage);
                 return;
             }
 
@@ -176,13 +192,11 @@ public class HeartbeatService {
             if (messageBus != null) {
                 deliverToChannel(content, channel, chatId);
             } else {
-                // Fallback: just log if message bus not available
-                logToFile("INFO", "Heartbeat result: " + content);
+                // Fallback: log heartbeat result only.
                 log.info("Heartbeat completed: {}", content);
             }
         } catch (Exception e) {
             log.error("Heartbeat execution failed", e);
-            logToFile("ERROR", "Heartbeat failed: " + e.getMessage());
         }
     }
 
@@ -214,7 +228,6 @@ public class HeartbeatService {
                 """, now, content);
         } catch (IOException e) {
             log.error("Error reading HEARTBEAT.md", e);
-            logToFile("ERROR", "Error reading HEARTBEAT.md: " + e.getMessage());
             return null;
         }
     }
@@ -247,10 +260,9 @@ public class HeartbeatService {
 
         try {
             Files.writeString(heartbeatPath, defaultContent);
-            logToFile("INFO", "Created default HEARTBEAT.md template");
+            log.info("Created default HEARTBEAT.md template at {}", heartbeatPath);
         } catch (IOException e) {
             log.error("Failed to create default HEARTBEAT.md", e);
-            logToFile("ERROR", "Failed to create default HEARTBEAT.md: " + e.getMessage());
         }
     }
 
@@ -268,53 +280,42 @@ public class HeartbeatService {
 
             if (channel == null || chatId == null) {
                 log.warn("No last channel/chatId in state - cannot deliver heartbeat result");
-                logToFile("WARN", "No delivery target - result: " + result);
+                log.warn("No delivery target - result: {}", truncateLogValue(result));
                 return;
             }
 
             // Format heartbeat notification
             String notification = "Heartbeat Alert: " + result;
 
-            // Publish to message bus
-            OutboundMessage outbound = new OutboundMessage(channel, chatId, notification, null);
+            // Publish to message bus if possible, with explicit behavior for full queue.
+            OutboundMessage outbound = new OutboundMessage(channel, chatId, notification, null, null);
             try {
                 messageBus.publishOutboundOrThrow(outbound);
             } catch (MessagePublishException e) {
                 if (e.reason() == PublishFailureReason.QUEUE_FULL) {
                     log.warn("Skipping heartbeat delivery because outbound queue is full for {}:{}", channel, chatId);
-                    logToFile("WARN", "Heartbeat result dropped due to full outbound queue: " + notification);
+                    log.warn("Heartbeat result dropped due to full outbound queue: {}", truncateLogValue(notification));
                     return;
                 }
 
                 log.error("Failed to deliver heartbeat result for {}:{}", channel, chatId, e);
-                logToFile("ERROR", "Heartbeat result failed to deliver: " + notification);
                 return;
             }
 
-            logToFile("INFO", "Heartbeat result delivered to " + channel + ":" + chatId);
+            log.info("Heartbeat result delivered to {}:{}", channel, chatId);
             log.info("Heartbeat result sent to {}:{}", channel, chatId);
 
         } catch (Exception e) {
             log.error("Failed to deliver heartbeat to channel", e);
-            logToFile("ERROR", "Delivery failed: " + e.getMessage());
-            // Fallback: just log the result
-            logToFile("INFO", "Heartbeat result: " + result);
+            log.warn("Heartbeat result for fallback logging: {}", truncateLogValue(result));
         }
     }
 
-    private void logToFile(String level, String message) {
-        Path logFile = Path.of(workspace, "heartbeat.log");
-        String timestamp = LocalDateTime.now().format(TIMESTAMP_FORMAT);
-        String logLine = String.format("[%s] [%s] %s%n", timestamp, level, message);
-
-        try {
-            Files.writeString(logFile,
-                logLine,
-                Files.exists(logFile)
-                    ? StandardOpenOption.APPEND
-                    : StandardOpenOption.CREATE);
-        } catch (IOException e) {
-            log.error("Failed to write to heartbeat.log", e);
+    private static String truncateLogValue(String value) {
+        if (value == null || value.length() <= MAX_HEARTBEAT_LOG_LENGTH) {
+            return value;
         }
+        // Keep logs compact and safe while retaining a stable prefix for correlation.
+        return value.substring(0, MAX_HEARTBEAT_LOG_LENGTH) + "...";
     }
 }

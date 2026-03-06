@@ -22,7 +22,8 @@
       "api_key": "",
       "api_base": "",
       "proxy": "",
-      "auth_method": ""
+      "auth_method": "",
+      "oauth_client_id": ""
     },
     "openrouter": {
       "api_key": "",
@@ -81,6 +82,11 @@
       }
     }
   },
+  "audit": {
+    "enabled": true,
+    "path": ".jclaw/tool-audit.jsonl",
+    "max_bytes": 5000000
+  },
   "heartbeat": {
     "enabled": true,
     "interval": 30
@@ -89,8 +95,58 @@
     "enabled": false,
     "monitor_usb": false
   },
+  "trust": {
+    "enabled": false,
+    "minimum_trust": 0.0,
+    "channel_trust": {
+      "cli": 0.95,
+      "discord": 0.75,
+      "slack": 0.75,
+      "telegram": 0.75,
+      "whatsapp": 0.70
+    },
+    "tool_trust": {
+      "web_fetch": 0.50,
+      "web_search": 0.55,
+      "exec": 0.60,
+      "transcription": 0.60,
+      "read_file": 0.90,
+      "write_file": 0.90,
+      "list_dir": 0.90
+    },
+    "bootstrap_file_trust": 0.85,
+    "memory_trust": 0.70,
+    "excluded_provenances": [],
+    "required_categories": ["system"]
+  },
   "gateway": {
-    "host": "0.0.0.0",
-    "port": 8080
+    "host": "127.0.0.1",
+    "port": 8080,
+    "auth": {
+      "token": "change-me",
+      "required": true,
+      "required_token_header": "X-API-Key"
+    },
+    "rate_limit": {
+      "enabled": true,
+      "max_requests": 60,
+      "window_seconds": 60
+    },
+    "allow_insecure_http": false,
+    "trust_proxy": false,
+    "trusted_hops": 1,
+    "bus": {
+      "inbound_capacity": 100,
+      "outbound_capacity": 100
+    },
+    "max_websocket_connections": 1000,
+    "tls": {
+      "enabled": false,
+      "protocol": "TLSv1.3",
+      "key_store_path": "",
+      "key_store_password": "",
+      "key_manager_password": "",
+      "key_store_type": "PKCS12"
+    }
   }
 }

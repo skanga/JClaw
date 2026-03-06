@@ -2,6 +2,8 @@ package com.jclaw.auth;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.jclaw.config.Config;
+import com.jclaw.util.OkHttpClients;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -12,7 +14,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
@@ -24,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OpenAIOAuthServiceTest {
     @Test
-    void testOpenAIOAuthConfigUsesCustomAndDefaultProperties() {
+    void openAIOAuthConfigUsesCustomAndDefaultProperties() {
         String previousIssuer = System.getProperty("jclaw.openai.oauth.issuer");
         String previousClientId = System.getProperty("jclaw.openai.oauth.client_id");
         String previousScopes = System.getProperty("jclaw.openai.oauth.scopes");
@@ -54,7 +55,15 @@ class OpenAIOAuthServiceTest {
     }
 
     @Test
-    void testOpenAIOAuthConfigFallsBackOnInvalidPortValue() {
+    void openAIOAuthConfigUsesProviderOAuthClientId() {
+        OpenAIOAuthService.OAuthConfig config = OpenAIOAuthService.openAIOAuthConfig(
+            new Config.ProviderInfo(null, null, null, null, null, "provider-client-id", false)
+        );
+        assertEquals("provider-client-id", config.clientId());
+    }
+
+    @Test
+    void openAIOAuthConfigFallsBackOnInvalidPortValue() {
         String previousPort = System.getProperty("jclaw.openai.oauth.port");
         try {
             System.setProperty("jclaw.openai.oauth.port", "bad-port");
@@ -66,7 +75,29 @@ class OpenAIOAuthServiceTest {
     }
 
     @Test
-    void testParseQueryParsesEncodedValuesAndNullableInputs() throws Exception {
+    void openAIOAuthServiceAllowsBrowserUrlOnlyForConfiguredIssuerHost() throws Exception {
+        OpenAIOAuthService service = new OpenAIOAuthService(
+            OkHttpClients.shared(),
+            new OpenAIOAuthService.OAuthConfig(
+                "https://auth.openai.com",
+                "test-client",
+                "openid profile email",
+                "codex_cli_rs",
+                1455
+            )
+        );
+
+        var isSafeBrowserUrl = OpenAIOAuthService.class.getDeclaredMethod("isSafeBrowserUrl", String.class);
+        isSafeBrowserUrl.setAccessible(true);
+
+        assertTrue((Boolean) isSafeBrowserUrl.invoke(service, "https://auth.openai.com/oauth/authorize?foo=bar"));
+        assertFalse((Boolean) isSafeBrowserUrl.invoke(service, "https://evil.openai.com"));
+        assertFalse((Boolean) isSafeBrowserUrl.invoke(service, "ftp://auth.openai.com"));
+        assertFalse((Boolean) isSafeBrowserUrl.invoke(service, "https://example.com"));
+    }
+
+    @Test
+    void parseQueryParsesEncodedValuesAndNullableInputs() throws Exception {
         var parseQuery = OpenAIOAuthService.class.getDeclaredMethod("parseQuery", String.class);
         parseQuery.setAccessible(true);
 
@@ -90,7 +121,7 @@ class OpenAIOAuthServiceTest {
     }
 
     @Test
-    void testGeneratePkceAndStateOutputLooksValid() throws Exception {
+    void generatePkceAndStateOutputLooksValid() throws Exception {
         OpenAIOAuthService.PkceCodes first = OpenAIOAuthService.generatePkce();
         OpenAIOAuthService.PkceCodes second = OpenAIOAuthService.generatePkce();
         assertNotNull(first.codeVerifier());
@@ -108,7 +139,7 @@ class OpenAIOAuthServiceTest {
     }
 
     @Test
-    void testParseTokenResponseParsesValidAndRejectsMissingAccessToken() throws Exception {
+    void parseTokenResponseParsesValidAndRejectsMissingAccessToken() throws Exception {
         var parseTokenResponse = OpenAIOAuthService.class.getDeclaredMethod("parseTokenResponse", String.class);
         parseTokenResponse.setAccessible(true);
         OpenAIOAuthService service = new OpenAIOAuthService();
@@ -169,7 +200,7 @@ class OpenAIOAuthServiceTest {
         try {
             int port = server.getAddress().getPort();
             OpenAIOAuthService service = new OpenAIOAuthService(
-                HttpClient.newHttpClient(),
+                OkHttpClients.shared(),
                 new OpenAIOAuthService.OAuthConfig(
                     "http://localhost:" + port,
                     "test-client",
@@ -258,7 +289,7 @@ class OpenAIOAuthServiceTest {
         try {
             int port = server.getAddress().getPort();
             OpenAIOAuthService service = new OpenAIOAuthService(
-                HttpClient.newHttpClient(),
+                OkHttpClients.shared(),
                 new OpenAIOAuthService.OAuthConfig(
                     "http://localhost:" + port,
                     "test-client",
@@ -408,7 +439,7 @@ class OpenAIOAuthServiceTest {
         try {
             int port = server.getAddress().getPort();
             OpenAIOAuthService service = new OpenAIOAuthService(
-                HttpClient.newHttpClient(),
+                OkHttpClients.shared(),
                 new OpenAIOAuthService.OAuthConfig(
                     "http://localhost:" + port,
                     "test-client",

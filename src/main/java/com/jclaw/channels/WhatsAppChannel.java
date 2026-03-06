@@ -10,12 +10,14 @@ import com.jclaw.bus.MessageBus;
 import com.jclaw.bus.OutboundMessage;
 import com.jclaw.config.Config;
 import com.jclaw.util.HttpClientSupport;
+import com.jclaw.util.OkHttpClients;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 import com.jclaw.util.JsonMappers;
+import com.jclaw.util.RequestIds;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -49,7 +51,7 @@ public class WhatsAppChannel extends AbstractChannel {
         super(messageBus, config.allowFrom());
         this.bridgeUrl = config.bridgeUrl();
         this.client = HttpClientSupport.applyResponseLimits(
-            new OkHttpClient.Builder()
+            OkHttpClients.pooledBuilder()
                 .readTimeout(0, TimeUnit.MILLISECONDS),
             HttpClientSupport.DEFAULT_MAX_RESPONSE_BYTES,
             Duration.ofSeconds(30),
@@ -198,24 +200,33 @@ public class WhatsAppChannel extends AbstractChannel {
             }
 
             // Publish to message bus
-            InboundMessage inbound = new InboundMessage(
-                "whatsapp",
-                from,
-                chatId,
-                content,
-                metadata.isEmpty() ? null : metadata,
-                "whatsapp:" + chatId,
-                null
-            );
+        InboundMessage inbound = new InboundMessage(
+            "whatsapp",
+            from,
+            chatId,
+            content,
+            metadata.isEmpty() ? null : metadata,
+            "whatsapp:" + chatId,
+            null,
+            RequestIds.newId()
+        );
 
             try {
                 messageBus.publishInboundOrThrow(inbound);
-        } catch (MessagePublishException e) {
-            log.warn("Dropping WhatsApp message due to full queue: chatId={}", chatId);
-            notifyInboundPublishRejected(chatId);
-            return;
-        }
-
+            } catch (MessagePublishException e) {
+                if (InboundQueuePolicy.shouldRejectOrPublish(e)) {
+                    InboundQueuePolicy.notifyInboundQueueRejected(
+                        log,
+                        "whatsapp",
+                        chatId,
+                        InboundQueuePolicy.BUSY_MESSAGE,
+                        () -> notifyInboundPublishRejected(
+                            chatId,
+                            InboundQueuePolicy.formatBusyMessage(null)
+                        )
+                    );
+                }
+            }
         } catch (JacksonException e) {
             log.warn("Ignoring malformed WhatsApp message payload");
         } catch (Exception e) {
@@ -223,7 +234,7 @@ public class WhatsAppChannel extends AbstractChannel {
         }
     }
 
-    private void notifyInboundPublishRejected(String chatId) {
+    private void notifyInboundPublishRejected(String chatId, String message) {
         WebSocket socket = webSocket;
         if (socket == null || chatId == null) {
             return;
@@ -233,7 +244,7 @@ public class WhatsAppChannel extends AbstractChannel {
             ObjectNode payload = objectMapper.createObjectNode();
             payload.put("type", "message");
             payload.put("to", chatId);
-            payload.put("content", "JClaw is currently busy. Please retry your message.");
+            payload.put("content", InboundQueuePolicy.formatBusyMessage(message));
             String json = objectMapper.writeValueAsString(payload);
             socket.send(json);
         } catch (Exception e) {

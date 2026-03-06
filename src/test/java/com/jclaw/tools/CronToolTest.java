@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CronToolTest {
 
     @Test
-    void testAddListRemoveLifecycle(@TempDir Path tempDir) {
+    void addListRemoveLifecycle(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");
         CronTool tool = new CronTool(cronService);
@@ -50,7 +50,7 @@ class CronToolTest {
     }
 
     @Test
-    void testAddRequiresContext(@TempDir Path tempDir) {
+    void addRequiresContext(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");
         CronTool tool = new CronTool(cronService);
@@ -66,7 +66,7 @@ class CronToolTest {
     }
 
     @Test
-    void testCommandAddForcesDeliverFalse(@TempDir Path tempDir) {
+    void commandAddForcesDeliverFalse(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");
         CronTool tool = new CronTool(cronService);
@@ -87,7 +87,41 @@ class CronToolTest {
     }
 
     @Test
-    void testAddDefaultsDeliverFalse(@TempDir Path tempDir) {
+    void commandAddRejectsDisallowedCommand(@TempDir Path tempDir) {
+        Path storePath = tempDir.resolve("cron").resolve("jobs.json");
+        CronService cronService = new CronService(storePath.toString(), job -> "ok");
+        CronTool tool = new CronTool(cronService, tempDir.toString(), true);
+        tool.setContext("telegram", "12345");
+
+        ToolResult result = tool.execute(Map.of(
+            "action", "add",
+            "command", "rm -rf /",
+            "at_seconds", 60
+        ));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase(java.util.Locale.ROOT).contains("not allowed"));
+    }
+
+    @Test
+    void commandAddRejectsControlChars(@TempDir Path tempDir) {
+        Path storePath = tempDir.resolve("cron").resolve("jobs.json");
+        CronService cronService = new CronService(storePath.toString(), job -> "ok");
+        CronTool tool = new CronTool(cronService, tempDir.toString(), true);
+        tool.setContext("telegram", "12345");
+
+        ToolResult result = tool.execute(Map.of(
+            "action", "add",
+            "command", "echo hi; ls",
+            "at_seconds", 60
+        ));
+
+        assertTrue(result.isError());
+        assertTrue(result.forLLM().toLowerCase(java.util.Locale.ROOT).contains("control"));
+    }
+
+    @Test
+    void addDefaultsDeliverFalse(@TempDir Path tempDir) {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");
         CronTool tool = new CronTool(cronService);
@@ -105,7 +139,7 @@ class CronToolTest {
     }
 
     @Test
-    void testThreadLocalContextIsolationAcrossConcurrentCalls(@TempDir Path tempDir) throws Exception {
+    void threadLocalContextIsolationAcrossConcurrentCalls(@TempDir Path tempDir) throws Exception {
         Path storePath = tempDir.resolve("cron").resolve("jobs.json");
         CronService cronService = new CronService(storePath.toString(), job -> "ok");
         CronTool tool = new CronTool(cronService);

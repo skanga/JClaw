@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BraveSearchProviderTest {
     @Test
-    void testSearchReturnsFormattedResults() throws Exception {
+    void searchReturnsFormattedResults() throws Exception {
         Map<String, String> headers = new HashMap<>();
 
         OkHttpClient client = new OkHttpClient.Builder()
@@ -63,7 +63,7 @@ class BraveSearchProviderTest {
     }
 
     @Test
-    void testSearchReturnsNoResultsMessage() throws Exception {
+    void searchReturnsNoResultsMessage() throws Exception {
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(interceptorForBody(
                 200,
@@ -85,7 +85,7 @@ class BraveSearchProviderTest {
     }
 
     @Test
-    void testSearchThrowsOnHttpError() throws Exception {
+    void searchThrowsOnHttpError() throws Exception {
         OkHttpClient client = new OkHttpClient.Builder()
             .addInterceptor(interceptorForBody(500, "{}", null))
             .build();

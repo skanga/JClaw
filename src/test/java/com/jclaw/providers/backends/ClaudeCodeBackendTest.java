@@ -1,9 +1,9 @@
 package com.jclaw.providers.backends;
 
 import com.jclaw.providers.backends.process.ProcessRunner;
-import com.jclaw.providers.unified.UnifiedProviderRequest;
-import com.jclaw.providers.unified.UnifiedProviderResponse;
-import com.jclaw.providers.unified.UnifiedToolCall;
+import com.jclaw.providers.common.ProviderRequest;
+import com.jclaw.providers.common.ProviderResponse;
+import com.jclaw.providers.common.ToolCall;
 import com.jclaw.runtime.ExecutionContext;
 import org.junit.jupiter.api.Test;
 
@@ -29,7 +29,7 @@ class ClaudeCodeBackendTest {
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude-bin", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude-bin", "/tmp/workspace", false, runner);
 
         backend.generate(requestWithSystemPromptAndTools("claude-sonnet-4"), ExecutionContext.none());
 
@@ -56,7 +56,7 @@ class ClaudeCodeBackendTest {
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude-bin", "/tmp/workspace", true, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude-bin", "/tmp/workspace", true, runner);
 
         backend.generate(requestWithSystemPromptAndTools("claude-sonnet-4"), ExecutionContext.none());
 
@@ -71,7 +71,7 @@ class ClaudeCodeBackendTest {
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude", "/tmp/workspace", false, runner);
 
         backend.generate(requestWithSystemPromptAndTools("claude-code"), ExecutionContext.none());
 
@@ -88,14 +88,14 @@ class ClaudeCodeBackendTest {
             """,
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude", "/tmp/workspace", false, runner);
 
-        UnifiedProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
+        ProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
 
         assertEquals("tool_calls", response.stopReason());
         assertEquals("Checking weather.", response.content());
         assertEquals(1, response.toolCalls().size());
-        UnifiedToolCall call = response.toolCalls().getFirst();
+        ToolCall call = response.toolCalls().getFirst();
         assertEquals("call_1", call.id());
         assertEquals("get_weather", call.name());
         assertEquals("SF", call.arguments().get("city"));
@@ -109,14 +109,14 @@ class ClaudeCodeBackendTest {
             "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Check braces.\\\\n{\\\"tool_calls\\\":[{\\\"id\\\":\\\"call_1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"read_file\\\",\\\"arguments\\\":\\\"{\\\\\\\"path\\\\\\\":\\\\\\\"/tmp/{repo}/x\\\\\\\"}\\\"}}]}\",\"session_id\":\"s1\"}",
             ""
         );
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude", "/tmp/workspace", false, runner);
 
-        UnifiedProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
+        ProviderResponse response = backend.generate(requestWithSystemPromptAndTools("claude-sonnet"), ExecutionContext.none());
 
         assertEquals("tool_calls", response.stopReason());
         assertEquals("Check braces.", response.content());
         assertEquals(1, response.toolCalls().size());
-        UnifiedToolCall call = response.toolCalls().getFirst();
+        ToolCall call = response.toolCalls().getFirst();
         assertEquals("call_1", call.id());
         assertEquals("read_file", call.name());
         assertEquals("/tmp/{repo}/x", call.arguments().get("path"));
@@ -126,7 +126,7 @@ class ClaudeCodeBackendTest {
     void mapsNonZeroExitAndStderrToError() {
         RecordingRunner runner = new RecordingRunner();
         runner.result = new ProcessRunner.ProcessResult(1, "", "rate limited");
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude", "/tmp/workspace", false, runner);
 
         RuntimeException error = assertThrows(
             RuntimeException.class,
@@ -145,7 +145,7 @@ class ClaudeCodeBackendTest {
                 Thread.sleep(5);
             }
         };
-        ClaudeCodeBackend backend = new ClaudeCodeBackend("claude", "/tmp/workspace", false, runner);
+        ClaudeCodeBackendGenerator backend = new ClaudeCodeBackendGenerator("claude", "/tmp/workspace", false, runner);
         ExecutionContext context = ExecutionContext.withTimeout(Duration.ofMillis(30));
 
         assertThrows(
@@ -154,13 +154,13 @@ class ClaudeCodeBackendTest {
         );
     }
 
-    private static UnifiedProviderRequest requestWithSystemPromptAndTools(String model) {
-        List<UnifiedProviderRequest.RequestMessage> messages = List.of(
-            new UnifiedProviderRequest.RequestMessage("system", "You are concise", List.of(), null),
-            new UnifiedProviderRequest.RequestMessage("user", "Read README.md", List.of(), null)
+    private static ProviderRequest requestWithSystemPromptAndTools(String model) {
+        List<ProviderRequest.RequestMessage> messages = List.of(
+            new ProviderRequest.RequestMessage("system", "You are concise", List.of(), null),
+            new ProviderRequest.RequestMessage("user", "Read README.md", List.of(), null)
         );
-        List<UnifiedProviderRequest.RequestTool> tools = List.of(
-            new UnifiedProviderRequest.RequestTool(
+        List<ProviderRequest.RequestTool> tools = List.of(
+            new ProviderRequest.RequestTool(
                 "read_file",
                 "Read file content",
                 Map.of(
@@ -169,7 +169,7 @@ class ClaudeCodeBackendTest {
                 )
             )
         );
-        return new UnifiedProviderRequest(messages, tools, model, Map.of());
+        return new ProviderRequest(messages, tools, model, Map.of());
     }
 
     private interface ThrowingAction {

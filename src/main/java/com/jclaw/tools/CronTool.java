@@ -2,6 +2,7 @@ package com.jclaw.tools;
 
 import com.jclaw.cron.CronJob;
 import com.jclaw.cron.CronService;
+import com.jclaw.util.TextUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -13,11 +14,17 @@ import static com.jclaw.util.TextUtils.hasText;
  */
 public class CronTool implements Tool, ContextualTool {
     private final CronService cronService;
+    private final ExecTool commandValidator;
     private final ThreadLocal<String> channel = ThreadLocal.withInitial(() -> "");
     private final ThreadLocal<String> chatId = ThreadLocal.withInitial(() -> "");
 
     public CronTool(CronService cronService) {
+        this(cronService, System.getProperty("user.dir"), true);
+    }
+
+    public CronTool(CronService cronService, String workspace, boolean restrictToWorkspace) {
         this.cronService = cronService;
+        this.commandValidator = new ExecTool(workspace == null ? System.getProperty("user.dir") : workspace, restrictToWorkspace);
     }
 
     @Override
@@ -112,9 +119,15 @@ public class CronTool implements Tool, ContextualTool {
         if (!hasText(message) && !hasText(command)) {
             return ToolResult.error("message or command is required for add");
         }
+        if (hasText(command)) {
+            String validationError = commandValidator.validateCommand(command);
+            if (validationError != null) {
+                return ToolResult.error(validationError);
+            }
+        }
 
-        Integer atSeconds = asInt(args.get("at_seconds"));
-        Integer everySeconds = asInt(args.get("every_seconds"));
+        Integer atSeconds = TextUtils.asInt(args.get("at_seconds"));
+        Integer everySeconds = TextUtils.asInt(args.get("every_seconds"));
         String cronExpr = asString(args.get("cron_expr"));
         if (atSeconds == null && everySeconds == null && !hasText(cronExpr)) {
             return ToolResult.error("one of at_seconds, every_seconds, or cron_expr is required");
@@ -128,13 +141,13 @@ public class CronTool implements Tool, ContextualTool {
             cronExpr = null;
         }
 
-        boolean deliver = asBoolean(args.get("deliver"), false);
+        boolean deliver = TextUtils.asBoolean(args.get("deliver"), false);
         if (hasText(command)) {
             deliver = false;
         }
 
         String previewSource = hasText(message) ? message : command;
-        String name = truncate(previewSource, 30);
+        String name = TextUtils.truncate(previewSource, 30, "cron-job");
         boolean deleteAfterRun = atSeconds != null;
 
         CronJob job = cronService.addJob(
@@ -207,39 +220,5 @@ public class CronTool implements Tool, ContextualTool {
             case "cron" -> hasText(job.schedule().expr()) ? job.schedule().expr() : "cron";
             default -> "unknown";
         };
-    }
-
-    private Integer asInt(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Integer.parseInt(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    private boolean asBoolean(Object value, boolean defaultValue) {
-        if (value instanceof Boolean b) {
-            return b;
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            return Boolean.parseBoolean(text.trim());
-        }
-        return defaultValue;
-    }
-
-    private String truncate(String value, int maxLen) {
-        if (!hasText(value) || value.length() <= maxLen) {
-            return hasText(value) ? value : "cron-job";
-        }
-        return value.substring(0, maxLen);
     }
 }

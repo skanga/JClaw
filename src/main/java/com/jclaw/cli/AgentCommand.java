@@ -6,6 +6,7 @@ import com.jclaw.cron.CronService;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.providers.ProviderFactory;
 import com.jclaw.tools.ExecTool;
+import com.jclaw.util.ConsoleOutputSanitizer;
 
 import java.nio.file.Path;
 
@@ -40,7 +41,12 @@ public final class AgentCommand {
             startupComplete = true;
 
             if (options.message() != null) {
-                System.out.println(agent.processDirect(options.message(), options.sessionKey()));
+                System.out.println(
+                    ConsoleOutputSanitizer.sanitizeForAssistantSummary(agent.processDirect(
+                        options.message(),
+                        options.sessionKey()
+                    ))
+                );
                 return;
             }
 
@@ -54,15 +60,17 @@ public final class AgentCommand {
             try {
                 lifecycleCoordinator.shutdown();
             } catch (Exception shutdownFailure) {
-                System.err.println("[warn] Agent shutdown coordinator failed: " + shutdownFailure.getMessage());
+                System.err.println(
+                    ConsoleOutputSanitizer.sanitize("[warn] Agent shutdown coordinator failed: " + shutdownFailure.getMessage())
+                );
             }
-            System.out.println("[ok] Agent stopped");
+            System.out.println(ConsoleOutputSanitizer.sanitize("[ok] Agent stopped"));
         }
     }
 
     private static CronService createAgentCronService(AgentLoop agent, Config config) {
         Path storePath = Path.of(config.workspacePath(), "cron", "jobs.json");
-        ExecTool execTool = new ExecTool(config.workspacePath(), false);
+        ExecTool execTool = new ExecTool(config.workspacePath(), true);
         return new CronService(storePath.toString(), job ->
             CronCommand.executeCronJob(agent, null, null, execTool, job)
         );

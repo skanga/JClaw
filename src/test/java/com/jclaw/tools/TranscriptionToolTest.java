@@ -13,14 +13,14 @@ class TranscriptionToolTest {
     private static final String API_KEY = "test-api-key";
 
     @Test
-    void testTranscriptionToolCreation(@TempDir Path workspace) {
+    void transcriptionToolCreation(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         assertNotNull(tool);
         assertEquals("transcribe_audio", tool.name());
     }
 
     @Test
-    void testGetDescription(@TempDir Path workspace) {
+    void getDescription(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         String description = tool.description();
 
@@ -30,7 +30,7 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testGetParametersSchema(@TempDir Path workspace) {
+    void getParametersSchema(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         Map<String, Object> params = tool.parameters();
 
@@ -55,7 +55,7 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testExecuteWithMissingFile(@TempDir Path workspace) {
+    void executeWithMissingFile(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString());
         Map<String, Object> args = Map.of("file_path", "nonexistent/file.mp3");
 
@@ -67,7 +67,7 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testExecuteRejectsPathTraversal(@TempDir Path workspace) {
+    void executeRejectsPathTraversal(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString(), true);
         Map<String, Object> args = Map.of("file_path", "../outside.mp3");
 
@@ -78,7 +78,7 @@ class TranscriptionToolTest {
     }
 
     @Test
-    void testExecuteRejectsAbsolutePathWhenRestricted(@TempDir Path workspace) {
+    void executeRejectsAbsolutePathWhenRestricted(@TempDir Path workspace) {
         TranscriptionTool tool = new TranscriptionTool(API_KEY, workspace.toString(), true);
         Map<String, Object> args = Map.of("file_path", workspace.resolveSibling("outside.mp3"));
 

@@ -20,13 +20,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StateManagerTest {
     @Test
-    void testStateManagerCreation(@TempDir Path tempDir) {
+    void stateManagerCreation(@TempDir Path tempDir) {
         StateManager manager = new StateManager(tempDir.toString());
         assertNotNull(manager);
     }
 
     @Test
-    void testSetAndGetLastChannel(@TempDir Path tempDir) throws IOException {
+    void setAndGetLastChannel(@TempDir Path tempDir) throws IOException {
         StateManager manager = new StateManager(tempDir.toString());
 
         manager.setLastChannel("telegram:123456");
@@ -34,7 +34,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testSetAndGetLastChatID(@TempDir Path tempDir) throws IOException {
+    void setAndGetLastChatID(@TempDir Path tempDir) throws IOException {
         StateManager manager = new StateManager(tempDir.toString());
 
         manager.setLastChatID("chat789");
@@ -42,7 +42,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testStatePersistence(@TempDir Path tempDir) throws IOException {
+    void statePersistence(@TempDir Path tempDir) throws IOException {
         // Create manager and set state
         StateManager manager1 = new StateManager(tempDir.toString());
         manager1.setLastChannel("discord:user123");
@@ -55,7 +55,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testTimestampUpdates(@TempDir Path tempDir) throws Exception {
+    void timestampUpdates(@TempDir Path tempDir) throws Exception {
         StateManager manager = new StateManager(tempDir.toString());
 
         Instant before = Instant.now();
@@ -69,7 +69,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testInternalChannelsExcludedFromStateRecordingMethod() {
+    void internalChannelsExcludedFromStateRecordingMethod() {
         assertFalse(GatewayCommand.shouldRecordLastChannel("cli"));
         assertFalse(GatewayCommand.shouldRecordLastChannel("system"));
         assertFalse(GatewayCommand.shouldRecordLastChannel("subagent"));
@@ -78,7 +78,7 @@ class StateManagerTest {
     }
 
     @Test
-    void testConcurrentWritesAreSafeAndPersistable(@TempDir Path tempDir) throws Exception {
+    void concurrentWritesAreSafeAndPersistable(@TempDir Path tempDir) throws Exception {
         StateManager m1 = new StateManager(tempDir.toString());
         StateManager m2 = new StateManager(tempDir.toString());
 

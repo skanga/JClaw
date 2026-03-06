@@ -16,13 +16,12 @@ import com.slack.api.methods.response.reactions.ReactionsAddResponse;
 import com.slack.api.Slack;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Proxy;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -51,7 +50,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testChannelName() {
+    void channelName() {
         Config.SlackConfig config = new Config.SlackConfig(
             true,
             "xoxb-test-token",
@@ -64,7 +63,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testInitiallyNotRunning() {
+    void initiallyNotRunning() {
         Config.SlackConfig config = new Config.SlackConfig(
             true,
             "xoxb-test-token",
@@ -77,7 +76,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testAllowlistConfiguration() {
+    void allowlistConfiguration() {
         Config.SlackConfig config = new Config.SlackConfig(
             true,
             "xoxb-test-token",
@@ -91,7 +90,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testAudioDetectionAndMetadataHelpers() {
+    void audioDetectionAndMetadataHelpers() {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -112,12 +111,12 @@ class SlackChannelTest {
         assertEquals("bin", channel.extensionFromFilename("note", "bin"));
         assertEquals("dot", channel.extensionFromFilename(".dot", "bin"));
 
-        assertEquals("hello", channel.appendContentLine("", "hello"));
-        assertEquals("head\ntail", channel.appendContentLine("head", "tail"));
+        assertEquals("hello", ChannelAttachmentUtils.appendContentLine("", "hello"));
+        assertEquals("head\ntail", ChannelAttachmentUtils.appendContentLine("head", "tail"));
     }
 
     @Test
-    void testHandleMessageWithMissingUserIsIgnored() {
+    void handleMessageWithMissingUserIsIgnored() {
         MessageBus mockBus = mock(MessageBus.class);
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
@@ -138,7 +137,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleMessageSkipsUnsupportedSubtype() throws Exception {
+    void handleMessageSkipsUnsupportedSubtype() throws Exception {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -157,7 +156,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleMessageSkipsBotMessages() throws InterruptedException {
+    void handleMessageSkipsBotMessages() throws InterruptedException {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -177,7 +176,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleMessageWithTextAndNonAudioFileAddsFileMetadata() throws Exception {
+    void handleMessageWithTextAndNonAudioFileAddsFileMetadata() throws Exception {
         Config.SlackConfig config = new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList());
         SlackChannel channel = new SlackChannel(config, messageBus);
 
@@ -186,8 +185,8 @@ class SlackChannelTest {
         when(slack.methods(any())).thenReturn(methodsClient);
         when(methodsClient.reactionsAdd(any(com.slack.api.methods.request.reactions.ReactionsAddRequest.class)))
             .thenReturn(mock(ReactionsAddResponse.class));
-        setSlackClient(channel, slack);
-        setUserName(channel, "U1", "alice");
+        channel.setSlackClientForTests(slack);
+        channel.putCachedUsernameForTest("U1", "alice");
 
         MessageEvent event = mock(MessageEvent.class);
         when(event.getSubtype()).thenReturn(null);
@@ -219,17 +218,17 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleMessageWithThreadedAudioFilePublishesChatThread() throws Exception {
+    void handleMessageWithThreadedAudioFilePublishesChatThread() throws Exception {
         Config.SlackConfig config = new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList());
         SlackChannel channel = new SlackChannel(config, messageBus);
-        setUserName(channel, "U1", "alice");
+        channel.putCachedUsernameForTest("U1", "alice");
 
         Slack slack = mock(Slack.class);
         MethodsClient methodsClient = mock(MethodsClient.class);
         when(slack.methods(any())).thenReturn(methodsClient);
         when(methodsClient.reactionsAdd(any(com.slack.api.methods.request.reactions.ReactionsAddRequest.class)))
             .thenReturn(mock(ReactionsAddResponse.class));
-        setSlackClient(channel, slack);
+        channel.setSlackClientForTests(slack);
 
         MessageEvent event = mock(MessageEvent.class);
         when(event.getSubtype()).thenReturn(null);
@@ -263,7 +262,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleSlashCommandDefaultsMissingTextAndPublishesMetadata() throws InterruptedException {
+    void handleSlashCommandDefaultsMissingTextAndPublishesMetadata() throws InterruptedException {
         Config.SlackConfig config = new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList());
         SlackChannel channel = new SlackChannel(config, messageBus);
 
@@ -289,7 +288,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleSlashCommandIsSkippedWhenNotAllowlisted() throws InterruptedException {
+    void handleSlashCommandIsSkippedWhenNotAllowlisted() throws InterruptedException {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Arrays.asList("other")),
             messageBus
@@ -309,7 +308,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleSlashCommandSkipsWhenUserIdMissing() throws InterruptedException {
+    void handleSlashCommandSkipsWhenUserIdMissing() throws InterruptedException {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -327,7 +326,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleMessageWithNullEventIsIgnored() throws InterruptedException {
+    void handleMessageWithNullEventIsIgnored() throws InterruptedException {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -338,7 +337,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testDownloadSlackFileWithNoDownloadUrlReturnsNull() {
+    void downloadSlackFileWithNoDownloadUrlReturnsNull() {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -353,7 +352,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testTranscribeSlackAudioBranches() throws IOException {
+    void transcribeSlackAudioBranches() throws IOException {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -379,7 +378,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testPendingStatePruningRemovesExpiredEntries() {
+    void pendingStatePruningRemovesExpiredEntries() {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -401,7 +400,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testSendWithMalformedMetadataIsIgnored() {
+    void sendWithMalformedMetadataIsIgnored() {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -419,7 +418,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testHandleSlashCommandNotifiesResponderWhenInboundQueueIsFull() throws InterruptedException {
+    void handleSlashCommandNotifiesResponderWhenInboundQueueIsFull() throws InterruptedException {
         MessageBus limitedBus = new MessageBus(1);
         assertTrue(
             limitedBus.publishInbound(new com.jclaw.bus.InboundMessage(
@@ -457,7 +456,7 @@ class SlackChannelTest {
     }
 
     @Test
-    void testSendUsesPendingResponseHandlerWhenAvailable() {
+    void sendUsesPendingResponseHandlerWhenAvailable() {
         SlackChannel channel = new SlackChannel(
             new Config.SlackConfig(true, "xoxb", "xapp", Collections.emptyList()),
             messageBus
@@ -502,19 +501,5 @@ class SlackChannelTest {
 
     private static void setPendingStateCreatedAt(SlackChannel channel, String chatId, long createdAt) {
         channel.pendingStateCreatedAt.put(chatId, createdAt);
-    }
-
-    private static void setSlackClient(SlackChannel channel, Slack slack) throws Exception {
-        Field slackField = SlackChannel.class.getDeclaredField("slack");
-        slackField.setAccessible(true);
-        slackField.set(channel, slack);
-    }
-
-    private static void setUserName(SlackChannel channel, String userId, String username) throws Exception {
-        Field cacheField = SlackChannel.class.getDeclaredField("userIdToUsername");
-        cacheField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, String> cache = (Map<String, String>) cacheField.get(channel);
-        cache.put(userId, username);
     }
 }

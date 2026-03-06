@@ -9,5 +9,10 @@ public record OutboundMessage(
     String channel,
     String chatId,
     String content,
-    Map<String, Object> metadata
-) {}
+    Map<String, Object> metadata,
+    String requestId
+) {
+    public OutboundMessage(String channel, String chatId, String content, Map<String, Object> metadata) {
+        this(channel, chatId, content, metadata, null);
+    }
+}

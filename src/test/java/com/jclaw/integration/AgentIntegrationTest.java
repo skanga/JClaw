@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AgentIntegrationTest {
 
     @Test
-    void testFullAgentLoop(@TempDir Path tempDir) throws Exception {
+    void fullAgentLoop(@TempDir Path tempDir) throws Exception {
         // Setup config
         Config config = ConfigLoader.createDefault();
 
@@ -51,7 +51,7 @@ class AgentIntegrationTest {
     }
 
     @Test
-    void testToolExecution(@TempDir Path tempDir) throws Exception {
+    void toolExecution(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
 
         // Mock provider that triggers a tool call
@@ -74,7 +74,7 @@ class AgentIntegrationTest {
     }
 
     @Test
-    void testConfigPersistence(@TempDir Path tempDir) throws Exception {
+    void configPersistence(@TempDir Path tempDir) throws Exception {
         Path configPath = tempDir.resolve("config.json");
 
         // Create and save config
@@ -91,7 +91,7 @@ class AgentIntegrationTest {
     }
 
     @Test
-    void testMultiTurnConversation(@TempDir Path tempDir) throws Exception {
+    void multiTurnConversation(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
 
         final int[] callCount = {0};
@@ -119,7 +119,7 @@ class AgentIntegrationTest {
     }
 
     @Test
-    void testWorkspaceRestriction(@TempDir Path tempDir) throws Exception {
+    void workspaceRestriction(@TempDir Path tempDir) throws Exception {
         Config config = ConfigLoader.createDefault();
 
         LLMProvider mockProvider = (messages, tools) ->
