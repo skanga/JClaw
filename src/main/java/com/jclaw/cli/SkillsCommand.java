@@ -1,5 +1,7 @@
 package com.jclaw.cli;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.jclaw.util.JsonMappers;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
 import com.jclaw.skills.SkillInfo;
@@ -12,8 +14,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 public final class SkillsCommand {
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER = JsonMappers.json();
 
     private SkillsCommand() {}
 
@@ -60,6 +64,7 @@ public final class SkillsCommand {
             case "install-builtin" -> installBuiltinCmd(installer);
             case "list-builtin" -> listBuiltinCmd(installer);
             case "search" -> searchCmd(installer);
+            case "audit" -> auditCmd(installer, hasFlag(args, "--json"));
             case "show" -> {
                 if (args.length < 3) {
                     System.out.println("Usage: jclaw skills show <skill-name>");
@@ -100,6 +105,7 @@ public final class SkillsCommand {
         System.out.println("skills list-builtin");
         System.out.println("skills remove <name>");
         System.out.println("skills search");
+        System.out.println("skills audit [--json]");
         System.out.println("skills show <name>");
     }
 
@@ -127,7 +133,7 @@ public final class SkillsCommand {
             skillName = skillName.substring(skillName.lastIndexOf('/') + 1);
             System.out.println("Skill '" + skillName + "' installed successfully!");
         } catch (Exception e) {
-            throw new RuntimeException("Failed to install skill: " + e.getMessage(), e);
+            throw classifySkillFailure("Failed to install skill: ", e);
         }
     }
 
@@ -153,7 +159,7 @@ public final class SkillsCommand {
                 System.out.println("  " + skill.name());
             }
         } catch (Exception e) {
-            throw new RuntimeException("Failed to install builtin skills: " + e.getMessage(), e);
+            throw classifySkillFailure("Failed to install builtin skills: ", e);
         }
     }
 
@@ -200,6 +206,106 @@ public final class SkillsCommand {
             }
         } catch (Exception e) {
             throw new RuntimeException("Failed to fetch skills list: " + e.getMessage(), e);
+        }
+    }
+
+    static void auditCmd(SkillInstaller installer) {
+        auditCmd(installer, false);
+    }
+
+    static void auditCmd(SkillInstaller installer, boolean jsonOutput) {
+        try {
+            List<com.jclaw.skills.SkillScanReport> reports = installer.auditInstalledSkills();
+            if (reports.isEmpty()) {
+                System.out.println("No installed skills found.");
+                return;
+            }
+
+            boolean hasBlocking = reports.stream().anyMatch(com.jclaw.skills.SkillScanReport::hasBlockingFindings);
+            if (jsonOutput) {
+                System.out.println(toJsonAuditSummary(reports));
+            } else {
+                System.out.println("Installed skill audit:");
+                for (com.jclaw.skills.SkillScanReport report : reports) {
+                    String status = report.hasBlockingFindings() ? "BLOCKING" : (report.passed() ? "PASS" : "WARN");
+                    System.out.println("  " + report.skillName() + " [" + status + "]");
+                    for (com.jclaw.skills.SkillScanFinding finding : report.findings()) {
+                        System.out.println("    " + finding.severity() + " " + finding.code() + ": " + finding.message());
+                    }
+                }
+            }
+
+            if (hasBlocking) {
+                throw CliSecurityFailureException.reported("blocking skill audit findings detected");
+            }
+        } catch (CliSecurityFailureException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to audit skills: " + e.getMessage(), e);
+        }
+    }
+
+    private static boolean hasFlag(String[] args, String flag) {
+        for (String arg : args) {
+            if (flag.equals(arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static RuntimeException classifySkillFailure(String prefix, Exception error) {
+        String message = prefix + error.getMessage();
+        if (CliSecurityFailureException.isSecurityFailure(error) || looksLikeSkillSecurityFailure(error)) {
+            return new CliSecurityFailureException(message, error);
+        }
+        return new RuntimeException(message, error);
+    }
+
+    private static boolean looksLikeSkillSecurityFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null) {
+                String normalized = message.toLowerCase(Locale.ROOT);
+                if (normalized.contains("blocked by skill security scan")
+                    || normalized.contains("skill manifest is required")
+                    || normalized.contains("missing manifest.json")
+                    || normalized.contains("invalid manifest.json")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static String toJsonAuditSummary(List<com.jclaw.skills.SkillScanReport> reports) {
+        long blockingCount = reports.stream().filter(com.jclaw.skills.SkillScanReport::hasBlockingFindings).count();
+        long warningCount = reports.stream().filter(report -> !report.passed() && !report.hasBlockingFindings()).count();
+        List<java.util.Map<String, Object>> skills = reports.stream()
+            .map(report -> java.util.Map.<String, Object>of(
+                "skill", report.skillName(),
+                "status", report.hasBlockingFindings() ? "BLOCKING" : (report.passed() ? "PASS" : "WARN"),
+                "findings", report.findings().stream()
+                    .map(finding -> java.util.Map.<String, Object>of(
+                        "severity", finding.severity(),
+                        "code", finding.code(),
+                        "message", finding.message()
+                    ))
+                    .toList()
+            ))
+            .toList();
+        java.util.Map<String, Object> summary = java.util.Map.of(
+            "total_skills", reports.size(),
+            "blocking_skills", blockingCount,
+            "warning_skills", warningCount,
+            "skills", skills
+        );
+        try {
+            return MAPPER.writeValueAsString(summary);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("failed to serialize skill audit summary", e);
         }
     }
 

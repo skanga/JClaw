@@ -57,3 +57,9 @@
 - CI profile runs OWASP Dependency-Check during `mvn verify` when `CI=true` or `-Pci`.
 - Gateway defaults: loopback bind, auth optional on loopback but logged, auto-enables rate limit on public binds if unset, sensible defaults for ports/queue caps/WebSocket caps.
 - Safe defaults for workspace (`~/.jclaw/workspace`), audit path (`.jclaw/tool-audit.jsonl`), and max_tokens/max_tool_iterations to prevent runaway behavior.
+
+## External Action Policy
+- Global policy path: `~/.jclaw/policy.json`; optional workspace override: `<workspace>/.jclaw/policy.json`.
+- `onboard` writes a default deny-first policy scaffold with filesystem, shell, budget, dry-run, and skills sections.
+- Policy is loaded outside prompt/model context so later tool enforcement can rely on config state rather than prompt text.
+- Tool audit logs can be verified later because each entry now carries a hash chain (`entry_id`, `previous_hash`, `hash`).

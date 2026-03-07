@@ -27,6 +27,7 @@ public class SkillsLoader {
     private final String workspaceSkills;
     private final String globalSkills;
     private final String builtinSkills;
+    private final SkillManifestLoader manifestLoader = new SkillManifestLoader();
 
     public SkillsLoader(String workspace, String globalSkills, String builtinSkills) {
         this.workspace = workspace;
@@ -62,27 +63,32 @@ public class SkillsLoader {
      * Load a specific skill by name
      */
     public String loadSkill(String name) {
+        LoadedSkill skill = findSkill(name).orElse(null);
+        return skill == null ? null : skill.content();
+    }
+
+    public Optional<LoadedSkill> findSkill(String name) {
         // Priority: workspace > global > builtin
-        String content = tryLoadSkill(workspaceSkills, name);
-        if (content != null) {
-            return content;
+        LoadedSkill skill = tryLoadSkill(workspaceSkills, "workspace", name);
+        if (skill != null) {
+            return Optional.of(skill);
         }
 
         if (globalSkills != null) {
-            content = tryLoadSkill(globalSkills, name);
-            if (content != null) {
-                return content;
+            skill = tryLoadSkill(globalSkills, "global", name);
+            if (skill != null) {
+                return Optional.of(skill);
             }
         }
 
         if (builtinSkills != null) {
-            content = tryLoadSkill(builtinSkills, name);
-            if (content != null) {
-                return content;
+            skill = tryLoadSkill(builtinSkills, "builtin", name);
+            if (skill != null) {
+                return Optional.of(skill);
             }
         }
 
-        return null;
+        return Optional.empty();
     }
 
     /**
@@ -103,6 +109,11 @@ public class SkillsLoader {
             sb.append("    <description>").append(escapeXml(skill.description())).append("</description>\n");
             sb.append("    <location>").append(escapeXml(skill.path())).append("</location>\n");
             sb.append("    <source>").append(skill.source()).append("</source>\n");
+            if (!skill.capabilities().isEmpty()) {
+                sb.append("    <capabilities>")
+                    .append(escapeXml(String.join(", ", skill.capabilities())))
+                    .append("</capabilities>\n");
+            }
             sb.append("  </skill>\n");
         }
 
@@ -133,13 +144,14 @@ public class SkillsLoader {
                     if (Files.exists(skillFile)) {
                         try {
                             String content = Files.readString(skillFile);
-                            SkillMetadata metadata = extractMetadata(content, skillName);
+                            SkillMetadata metadata = resolveMetadata(skillDir, content, skillName);
 
                             skills.add(new SkillInfo(
                                 skillName,
                                 skillFile.toString(),
                                 source,
-                                metadata.description()
+                                metadata.description(),
+                                metadata.capabilities()
                             ));
 
                             seenNames.add(skillName);
@@ -156,7 +168,7 @@ public class SkillsLoader {
     /**
      * Try to load skill from a specific directory
      */
-    private String tryLoadSkill(String directory, String name) {
+    private LoadedSkill tryLoadSkill(String directory, String source, String name) {
         Path skillFile = Path.of(directory, name, "SKILL.md");
         if (!Files.exists(skillFile)) {
             return null;
@@ -164,10 +176,37 @@ public class SkillsLoader {
 
         try {
             String content = Files.readString(skillFile);
-            return stripFrontmatter(content);
+            SkillMetadata metadata = resolveMetadata(skillFile.getParent(), content, name);
+            return new LoadedSkill(
+                metadata.name(),
+                skillFile,
+                source,
+                metadata.description(),
+                metadata.capabilities(),
+                stripFrontmatter(content)
+            );
         } catch (IOException e) {
             log.warn("Failed to load skill {}", name, e);
             return null;
+        }
+    }
+
+    private SkillMetadata resolveMetadata(Path skillDirectory, String content, String defaultName) {
+        SkillMetadata fallback = extractMetadata(content, defaultName);
+        try {
+            SkillManifestLoader.LoadedManifest loadedManifest = manifestLoader.loadOptional(skillDirectory).orElse(null);
+            if (loadedManifest == null) {
+                return fallback;
+            }
+            SkillManifest manifest = loadedManifest.manifest();
+            return new SkillMetadata(
+                manifest.name(),
+                manifest.description(),
+                manifest.capabilities()
+            );
+        } catch (IOException e) {
+            log.warn("Failed to parse skill manifest in {}", skillDirectory, e);
+            return fallback;
         }
     }
 
@@ -177,23 +216,25 @@ public class SkillsLoader {
     private SkillMetadata extractMetadata(String content, String defaultName) {
         String frontmatter = extractFrontmatter(content);
         if (frontmatter == null || frontmatter.isEmpty()) {
-            return new SkillMetadata(defaultName, "");
+            return new SkillMetadata(defaultName, "", Set.of());
         }
 
         // Try JSON first
         try {
-            Map<String, String> json = MAPPER.readValue(frontmatter, new TypeReference<>() {
+            Map<String, Object> json = MAPPER.readValue(frontmatter, new TypeReference<>() {
             });
             return new SkillMetadata(
-                json.getOrDefault("name", defaultName),
-                json.getOrDefault("description", "")
+                stringValue(json.get("name"), defaultName),
+                stringValue(json.get("description"), ""),
+                extractCapabilities(json.get("capabilities"))
             );
         } catch (IOException e) {
             // Fall back to simple YAML parsing
-            Map<String, String> yaml = parseSimpleYaml(frontmatter);
+            Map<String, Object> yaml = parseSimpleYaml(frontmatter);
             return new SkillMetadata(
-                yaml.getOrDefault("name", defaultName),
-                yaml.getOrDefault("description", "")
+                stringValue(yaml.get("name"), defaultName),
+                stringValue(yaml.get("description"), ""),
+                extractCapabilities(yaml.get("capabilities"))
             );
         }
     }
@@ -219,26 +260,100 @@ public class SkillsLoader {
     /**
      * Parse simple YAML format (key: value)
      */
-    private Map<String, String> parseSimpleYaml(String content) {
-        Map<String, String> result = new HashMap<>();
+    private Map<String, Object> parseSimpleYaml(String content) {
+        Map<String, Object> result = new HashMap<>();
+        String activeListKey = null;
+        List<String> activeList = null;
 
         for (String line : content.split("\n")) {
-            line = line.trim();
-            if (line.isEmpty() || line.startsWith("#")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                 continue;
             }
 
-            String[] parts = line.split(":", 2);
+            if (activeListKey != null && trimmed.startsWith("- ")) {
+                activeList.add(trimmed.substring(2).trim().replaceAll("^[\"']|[\"']$", ""));
+                continue;
+            }
+
+            activeListKey = null;
+            activeList = null;
+
+            String[] parts = trimmed.split(":", 2);
             if (parts.length == 2) {
                 String key = parts[0].trim();
                 String value = parts[1].trim();
-                // Remove quotes
+                if (value.isEmpty()) {
+                    activeListKey = key;
+                    activeList = new ArrayList<>();
+                    result.put(key, activeList);
+                    continue;
+                }
                 value = value.replaceAll("^[\"']|[\"']$", "");
-                result.put(key, value);
+                if (value.startsWith("[") && value.endsWith("]")) {
+                    List<String> items = new ArrayList<>();
+                    String inner = value.substring(1, value.length() - 1).trim();
+                    if (!inner.isEmpty()) {
+                        for (String item : inner.split(",")) {
+                            String normalized = item.trim().replaceAll("^[\"']|[\"']$", "");
+                            if (!normalized.isEmpty()) {
+                                items.add(normalized);
+                            }
+                        }
+                    }
+                    result.put(key, items);
+                } else {
+                    result.put(key, value);
+                }
             }
         }
 
         return result;
+    }
+
+    private String stringValue(Object value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
+    }
+
+    private Set<String> extractCapabilities(Object rawValue) {
+        if (rawValue == null) {
+            return Set.of();
+        }
+
+        LinkedHashSet<String> capabilities = new LinkedHashSet<>();
+        if (rawValue instanceof Collection<?> collection) {
+            for (Object item : collection) {
+                addCapability(capabilities, item);
+            }
+        } else {
+            addCapability(capabilities, rawValue);
+        }
+        return Set.copyOf(capabilities);
+    }
+
+    private void addCapability(Set<String> capabilities, Object rawValue) {
+        if (rawValue == null) {
+            return;
+        }
+        String value = String.valueOf(rawValue).trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty()) {
+            return;
+        }
+        if (value.startsWith("[") && value.endsWith("]")) {
+            String inner = value.substring(1, value.length() - 1).trim();
+            if (inner.isEmpty()) {
+                return;
+            }
+            for (String part : inner.split(",")) {
+                addCapability(capabilities, part);
+            }
+            return;
+        }
+        capabilities.add(value.replaceAll("^[\"']|[\"']$", ""));
     }
 
     /**
@@ -258,5 +373,5 @@ public class SkillsLoader {
     /**
      * Metadata extracted from skill frontmatter
      */
-    private record SkillMetadata(String name, String description) {}
+    private record SkillMetadata(String name, String description, Set<String> capabilities) {}
 }

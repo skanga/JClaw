@@ -225,12 +225,15 @@ class ProviderFactoryTest {
                 assertThrows(IllegalArgumentException.class, () -> ProviderFactory.create(config));
             assertTrue(error.getMessage().contains("auth_method"));
         } finally {
+            try {
+                AuthStore.deleteAll();
+            } catch (Exception ignored) {
+            }
             if (previous == null) {
                 System.clearProperty("jclaw.auth.store");
             } else {
                 System.setProperty("jclaw.auth.store", previous);
             }
-            AuthStore.deleteAll();
             try {
                 if (Files.exists(storePath)) {
                     Files.delete(storePath);

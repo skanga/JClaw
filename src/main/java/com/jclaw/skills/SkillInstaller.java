@@ -40,6 +40,7 @@ public class SkillInstaller {
     private final OkHttpClient httpClient;
     private final String rawBaseUrl;
     private final String catalogUrl;
+    private final SkillSecurityScanner securityScanner;
 
     public SkillInstaller(String workspace) {
         this(Path.of(workspace), null,
@@ -68,6 +69,7 @@ public class SkillInstaller {
         this.httpClient = httpClient;
         this.rawBaseUrl = trimTrailingSlash(rawBaseUrl);
         this.catalogUrl = catalogUrl;
+        this.securityScanner = new SkillSecurityScanner();
         Path parent = workspace.getParent();
         this.builtinSkillsDirectory = builtinSkillsDirectory != null
             ? builtinSkillsDirectory
@@ -86,6 +88,11 @@ public class SkillInstaller {
             throw new IllegalArgumentException("skill '" + skillName + "' already exists");
         }
 
+        SkillManifestLoader.LoadedManifest manifest = fetchManifest(repository);
+        if (manifest == null) {
+            throw new IOException("skill manifest is required (manifest.json)");
+        }
+
         String url = rawBaseUrl + "/" + repository + "/main/SKILL.md";
         try (Response response = requestText(url)) {
             String body = readResponseBody(response);
@@ -93,7 +100,13 @@ public class SkillInstaller {
                 throw new IOException("failed to fetch skill: HTTP " + response.code() + " " + body);
             }
 
+            SkillScanReport report = securityScanner.scan(skillName, skillDirectory, body, manifest.manifest());
+            if (report.hasBlockingFindings()) {
+                throw new IOException("blocked by skill security scan: " + summarizeBlockingFindings(report));
+            }
+
             Files.createDirectories(skillDirectory);
+            Files.writeString(skillDirectory.resolve(manifest.fileName()), manifest.rawContent(), StandardCharsets.UTF_8);
             Files.writeString(skillDirectory.resolve("SKILL.md"), body, StandardCharsets.UTF_8);
         }
     }
@@ -167,9 +180,45 @@ public class SkillInstaller {
         for (BuiltinSkill skill : builtin) {
             Path source = Path.of(skill.path());
             Path destination = destinationRoot.resolve(skill.name());
+            SkillScanReport report = securityScanner.scan(source);
+            boolean missingManifest = report.findings().stream().anyMatch(f -> "missing_manifest".equals(f.code()));
+            if (missingManifest) {
+                throw new IOException("builtin skill '" + skill.name() + "' is missing manifest.json");
+            }
+            if (report.hasBlockingFindings()) {
+                throw new IOException("blocked by skill security scan: builtin skill '" + skill.name()
+                    + "' -> " + summarizeBlockingFindings(report));
+            }
             copyDirectory(source, destination);
         }
         return builtin;
+    }
+
+    public List<SkillScanReport> auditInstalledSkills() throws IOException {
+        Path skillsRoot = workspace.resolve("skills");
+        if (!Files.exists(skillsRoot) || !Files.isDirectory(skillsRoot)) {
+            return List.of();
+        }
+
+        List<SkillScanReport> reports = new ArrayList<>();
+        try (Stream<Path> stream = Files.list(skillsRoot)) {
+            stream
+                .filter(Files::isDirectory)
+                .sorted()
+                .forEach(path -> {
+                    try {
+                        reports.add(securityScanner.scan(path));
+                    } catch (IOException e) {
+                        throw new RuntimeException("failed to audit skill: " + e.getMessage(), e);
+                    }
+                });
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof IOException ioException) {
+                throw ioException;
+            }
+            throw e;
+        }
+        return List.copyOf(reports);
     }
 
     private Response requestText(String url) throws IOException {
@@ -191,6 +240,24 @@ public class SkillInstaller {
             return "";
         }
         return HttpResponseReader.readBodyAsString(response.body(), MAX_RESPONSE_BYTES);
+    }
+
+    private SkillManifestLoader.LoadedManifest fetchManifest(String repository) throws IOException, InterruptedException {
+        SkillManifestLoader loader = new SkillManifestLoader();
+        for (String fileName : List.of("manifest.json")) {
+            String url = rawBaseUrl + "/" + repository + "/main/" + fileName;
+            try (Response response = requestText(url)) {
+                String body = readResponseBody(response);
+                if (response.code() == 404) {
+                    continue;
+                }
+                if (!response.isSuccessful()) {
+                    throw new IOException("failed to fetch skill manifest: HTTP " + response.code() + " " + body);
+                }
+                return new SkillManifestLoader.LoadedManifest(loader.parse(fileName, body), fileName, body);
+            }
+        }
+        return null;
     }
 
     private static String normalizeRepository(String repository) {
@@ -234,6 +301,14 @@ public class SkillInstaller {
             end--;
         }
         return value.substring(0, end);
+    }
+
+    private static String summarizeBlockingFindings(SkillScanReport report) {
+        return report.findings().stream()
+            .filter(SkillScanFinding::blocking)
+            .map(finding -> finding.code() + " (" + finding.severity() + ")")
+            .reduce((left, right) -> left + ", " + right)
+            .orElse("unknown");
     }
 
     private static void copyDirectory(Path source, Path target) throws IOException {

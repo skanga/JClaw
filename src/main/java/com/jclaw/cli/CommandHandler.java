@@ -2,6 +2,8 @@ package com.jclaw.cli;
 
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
+import com.jclaw.security.ActionPolicy;
+import com.jclaw.security.ActionPolicyLoader;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,13 +32,21 @@ public class CommandHandler {
         ConfigLoader.save(configPath, config);
 
         Path workspace = Path.of(config.workspacePath());
+        Path policyPath = ConfigLoader.getDefaultPolicyPath();
+        new ActionPolicyLoader().save(policyPath, ActionPolicy.defaults(workspace));
         createWorkspaceTemplates(workspace);
 
-        System.out.println("JClaw is ready!\n");
-        System.out.println("Next steps:");
-        System.out.println("  1. Add your API key to " + configPath);
-        System.out.println("     Get one at: https://openrouter.ai/keys");
-        System.out.println("  2. Chat: jclaw agent -m \"Hello!\"");
+        if (!quietTestOutput()) {
+            System.out.println("JClaw is ready!\n");
+            System.out.println("Next steps:");
+            System.out.println("  1. Add your API key to " + configPath);
+            System.out.println("     Get one at: https://openrouter.ai/keys");
+            System.out.println("  2. Chat: jclaw agent -m \"Hello!\"");
+        }
+    }
+
+    static boolean quietTestOutput() {
+        return Boolean.parseBoolean(System.getProperty("jclaw.test.quiet", "false"));
     }
 
     private static void createWorkspaceTemplates(Path targetWorkspace) {

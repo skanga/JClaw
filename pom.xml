@@ -213,6 +213,11 @@
                 <version>${maven-surefire.version}</version>
                 <configuration>
                     <argLine>${argLine} -XX:+EnableDynamicAgentLoading</argLine>
+                    <redirectTestOutputToFile>true</redirectTestOutputToFile>
+                    <systemPropertyVariables>
+                        <jclaw.test.quiet>true</jclaw.test.quiet>
+                        <jclaw.disable_system_exit>true</jclaw.disable_system_exit>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
             <plugin>

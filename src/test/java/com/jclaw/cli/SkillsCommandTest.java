@@ -1,7 +1,12 @@
 package com.jclaw.cli;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jclaw.cli.CliSecurityFailureException;
 import com.jclaw.skills.SkillInfo;
 import com.jclaw.skills.SkillInstaller;
+import com.jclaw.skills.SkillScanFinding;
+import com.jclaw.skills.SkillScanReport;
 import com.jclaw.skills.SkillsLoader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +28,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 
 class SkillsCommandTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
     void resolveBuiltinSkillsDirectoryUsesExistingGlobalDirectory(@TempDir Path tempDir) throws Exception {
@@ -50,8 +56,86 @@ class SkillsCommandTest {
     void printHelpShowsCommandList() {
         String output = captureOutput(SkillsCommand::printHelp);
         assertTrue(output.contains("skills list"));
+        assertTrue(output.contains("skills audit"));
         assertTrue(output.contains("skills search"));
         assertTrue(output.contains("skills show <name>"));
+    }
+
+    @Test
+    void auditCmdReportsBlockingFindings() throws Exception {
+        SkillInstaller installer = mock(SkillInstaller.class);
+        when(installer.auditInstalledSkills()).thenReturn(List.of(
+            new SkillScanReport(
+                "weather",
+                Path.of("/tmp/weather"),
+                List.of(new SkillScanFinding("high", "dangerous_shell_pattern", "curl pipe bash"))
+            )
+        ));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream previousOut = System.out;
+        CliSecurityFailureException error;
+        try {
+            System.setOut(new PrintStream(out));
+            error = assertThrows(CliSecurityFailureException.class, () -> SkillsCommand.auditCmd(installer));
+        } finally {
+            System.setOut(previousOut);
+        }
+        String output = error.getMessage();
+
+        assertTrue(output.contains("blocking skill audit findings detected"));
+    }
+
+    @Test
+    void auditCmdJsonReportsBlockingFindings() throws Exception {
+        SkillInstaller installer = mock(SkillInstaller.class);
+        when(installer.auditInstalledSkills()).thenReturn(List.of(
+            new SkillScanReport(
+                "weather",
+                Path.of("/tmp/weather"),
+                List.of(new SkillScanFinding("high", "dangerous_shell_pattern", "curl pipe bash"))
+            )
+        ));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream previousOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            CliSecurityFailureException error = assertThrows(CliSecurityFailureException.class, () -> SkillsCommand.auditCmd(installer, true));
+            assertTrue(error.getMessage().contains("blocking skill audit findings detected"));
+        } finally {
+            System.setOut(previousOut);
+        }
+
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertTrue(output.contains("\"total_skills\":1"));
+        assertTrue(output.contains("\"blocking_skills\":1"));
+        assertTrue(output.contains("\"skill\":\"weather\""));
+    }
+
+    @Test
+    void auditCmdJsonEscapesControlCharacters() throws Exception {
+        SkillInstaller installer = mock(SkillInstaller.class);
+        when(installer.auditInstalledSkills()).thenReturn(List.of(
+            new SkillScanReport(
+                "weather",
+                Path.of("/tmp/weather"),
+                List.of(new SkillScanFinding("high", "dangerous_shell_pattern", "line1\nline2\t\"quoted\""))
+            )
+        ));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream previousOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            assertThrows(RuntimeException.class, () -> SkillsCommand.auditCmd(installer, true));
+        } finally {
+            System.setOut(previousOut);
+        }
+
+        String output = out.toString(StandardCharsets.UTF_8);
+        JsonNode root = MAPPER.readTree(output);
+        assertEquals("line1\nline2\t\"quoted\"", root.get("skills").get(0).get("findings").get(0).get("message").asText());
     }
 
     @Test
@@ -108,6 +192,22 @@ class SkillsCommandTest {
     }
 
     @Test
+    void installCmdPromotesBlockingSkillSecurityFailure() throws Exception {
+        SkillInstaller installer = mock(SkillInstaller.class);
+        doThrow(new IOException("blocked by skill security scan: dangerous_shell_pattern (high)"))
+            .when(installer)
+            .installFromGitHub("owner/repo");
+
+        CliSecurityFailureException thrown = assertThrows(
+            CliSecurityFailureException.class,
+            () -> SkillsCommand.installCmd(installer, "owner/repo")
+        );
+
+        assertTrue(thrown.getMessage().contains("Failed to install skill"));
+        assertTrue(thrown.getMessage().contains("blocked by skill security scan"));
+    }
+
+    @Test
     void removeCmdReportsSuccessAndFailure() throws Exception {
         SkillInstaller installer = mock(SkillInstaller.class);
 
@@ -141,6 +241,22 @@ class SkillsCommandTest {
         });
 
         assertTrue(output.contains("No builtin skills available."));
+    }
+
+    @Test
+    void installBuiltinCmdPromotesManifestSecurityFailure() throws IOException {
+        SkillInstaller installer = mock(SkillInstaller.class);
+        doThrow(new IOException("builtin skill 'weather' is missing manifest.json"))
+            .when(installer)
+            .installBuiltinSkills();
+
+        CliSecurityFailureException thrown = assertThrows(
+            CliSecurityFailureException.class,
+            () -> SkillsCommand.installBuiltinCmd(installer)
+        );
+
+        assertTrue(thrown.getMessage().contains("Failed to install builtin skills"));
+        assertTrue(thrown.getMessage().contains("missing manifest.json"));
     }
 
     @Test

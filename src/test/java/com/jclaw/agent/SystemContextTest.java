@@ -82,6 +82,7 @@ class SystemContextTest {
         assertTrue(system.content().contains("## IDENTITY.md"), "Bootstrap IDENTITY.md should be included");
         assertTrue(system.content().contains("<skills>"), "Skills summary should be included");
         assertTrue(system.content().contains("<name>weather</name>"), "Skill metadata should be present");
+        assertTrue(system.content().contains("call the use_skill tool"), "System prompt should instruct explicit skill activation");
         assertTrue(system.content().contains("Long-term Memory"), "Long-term memory section should be present");
         assertTrue(system.content().contains("Recent Daily Notes"), "Recent daily notes should be present");
         assertTrue(system.content().contains("## Current Session"), "Current session section should be present");
@@ -91,6 +92,20 @@ class SystemContextTest {
         // Session persistence should not include synthetic system prompt
         String sessionJson = Files.readString(tempDir.resolve("sessions").resolve("discord_room-123.json"));
         assertFalse(sessionJson.contains("\"role\":\"system\""));
+    }
+
+    @Test
+    void systemContextIncludesStructuredMemory(@TempDir Path tempDir) throws Exception {
+        Files.writeString(tempDir.resolve("AGENT.md"), "# Agent bootstrap\nFollow workspace policy.");
+        StructuredMemoryStore store = new StructuredMemoryStore(tempDir.toString());
+        store.put(new StructuredMemoryItem("item-1", "project", "Gateway token rotation", 0.95, List.of("security")));
+
+        ContextBuilder builder = new ContextBuilder(tempDir.toString(), null);
+        List<Message> messages = builder.buildMessages(List.of(), "hello", "cli:default");
+
+        assertFalse(messages.isEmpty());
+        assertTrue(messages.getFirst().content().contains("Structured Memory"));
+        assertTrue(messages.getFirst().content().contains("Gateway token rotation"));
     }
 
     @Test

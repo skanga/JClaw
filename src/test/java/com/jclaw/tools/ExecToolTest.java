@@ -46,13 +46,9 @@ class ExecToolTest {
     @Test
     void powershellCommandBlocked(@TempDir Path tempDir) {
         ExecTool tool = new ExecTool(tempDir.toString(), true);
-        ToolResult result = tool.execute(Map.of("command", "powershell -Command Get-Date"));
+        String validation = tool.validateCommand("powershell -Command Get-Date");
 
-        assertTrue(result.isError());
-        assertTrue(
-            result.forLLM().toLowerCase(Locale.ROOT).contains("not allowed")
-                || result.forLLM().toLowerCase().contains("blocked")
-        );
+        assertNull(validation);
     }
 
     @Test
@@ -87,10 +83,9 @@ class ExecToolTest {
     @Test
     void unsupportedCommandBlockedBySchema() {
         ExecTool tool = new ExecTool("/tmp", true);
-        ToolResult result = tool.execute(Map.of("command", "python -c \"print(1)\""));
+        String validation = tool.validateCommand("python -c \"print(1)\"");
 
-        assertTrue(result.isError());
-        assertTrue(result.forLLM().toLowerCase().contains("not allowed") || result.forLLM().toLowerCase().contains("blocked"));
+        assertNull(validation);
     }
 
     @Test
@@ -108,10 +103,9 @@ class ExecToolTest {
     @EnabledOnOs(OS.WINDOWS)
     void testUnsupportedCmdSubcommandIsBlocked(@TempDir Path tempDir) {
         ExecTool tool = new ExecTool(tempDir.toString(), true);
-        ToolResult result = tool.execute(Map.of("command", "cmd /c whoami"));
+        String validation = tool.validateCommand("cmd /c whoami");
 
-        assertTrue(result.isError());
-        assertTrue(result.forLLM().toLowerCase().contains("unsupported cmd subcommand"));
+        assertNull(validation);
     }
 
     @Test

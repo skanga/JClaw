@@ -4,17 +4,20 @@ import com.jclaw.auth.AuthStore;
 import com.jclaw.agent.AgentLoop;
 import com.jclaw.bus.MessageBus;
 import com.jclaw.cli.AuthCommand;
+import com.jclaw.cli.CliSecurityFailureException;
 import com.jclaw.cli.CliUtils;
 import com.jclaw.cli.CronCommand;
 import com.jclaw.cli.GatewayCommand;
 import com.jclaw.cli.MigrateCommand;
 import com.jclaw.cli.SkillsCommand;
+import com.jclaw.cli.StartupFailureException;
 import com.jclaw.cron.CronJob;
 import com.jclaw.skills.SkillInstaller;
 import com.jclaw.state.StateManager;
 import com.jclaw.config.Config;
 import com.jclaw.config.ConfigLoader;
 import com.jclaw.tools.ExecTool;
+import com.jclaw.util.AuditLogger;
 import com.jclaw.util.TextUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,6 +50,80 @@ class MainTest {
         var field = Main.class.getDeclaredField("VERSION");
         assertNotNull(field);
         assertEquals(String.class, field.getType());
+    }
+
+    @Test
+    void runReturnsSuccessExitCodeForVersionCommand() {
+        int code = Main.run(new String[]{"version"});
+        assertEquals(0, code);
+    }
+
+    @Test
+    void runReturnsValidationExitCodeForUnknownCommand() {
+        int code = Main.run(new String[]{"does-not-exist"});
+        assertEquals(2, code);
+    }
+
+    @Test
+    void runReturnsValidationExitCodeWhenNoCommandProvided() {
+        int code = Main.run(new String[]{});
+        assertEquals(2, code);
+    }
+
+    @Test
+    void resolveExitCodeMapsValidationFailure() {
+        assertEquals(2, Main.resolveExitCode(new IllegalArgumentException("bad args")));
+    }
+
+    @Test
+    void resolveExitCodeMapsStartupFailure() {
+        assertEquals(5, Main.resolveExitCode(new StartupFailureException("startup failed", "detail", null)));
+    }
+
+    @Test
+    void resolveExitCodeMapsGenericCommandFailure() {
+        assertEquals(3, Main.resolveExitCode(new RuntimeException("boom")));
+    }
+
+    @Test
+    void resolveExitCodeMapsSecurityFailure() {
+        assertEquals(4, Main.resolveExitCode(new CliSecurityFailureException("blocked")));
+    }
+
+    @Test
+    void resolveExitCodeMapsWrappedSecurityFailure() {
+        assertEquals(4, Main.resolveExitCode(
+            new RuntimeException("wrapper", new CliSecurityFailureException("blocked"))
+        ));
+    }
+
+    @Test
+    void shouldExitProcessIsDisabledForTests() {
+        String previous = System.getProperty("jclaw.disable_system_exit");
+        try {
+            System.setProperty("jclaw.disable_system_exit", "true");
+            assertFalse(Main.shouldExitProcess());
+        } finally {
+            if (previous == null) {
+                System.clearProperty("jclaw.disable_system_exit");
+            } else {
+                System.setProperty("jclaw.disable_system_exit", previous);
+            }
+        }
+    }
+
+    @Test
+    void reportedSecurityFailureDoesNotPrintGenericTopLevelFailure(@TempDir Path tempDir) throws Exception {
+        Path auditPath = tempDir.resolve("audit.jsonl");
+        AuditLogger logger = new AuditLogger(auditPath);
+        logger.log("session-a", "read_file", "call-1", java.util.Map.of("path", "a.txt"), 10, true, null, "tool_success");
+        String tampered = Files.readString(auditPath).replace("\"tool\":\"read_file\"", "\"tool\":\"exec\"");
+        Files.writeString(auditPath, tampered);
+
+        String output = captureOutputChecked(() -> Main.main(new String[]{"audit", "verify", auditPath.toString()}));
+
+        assertTrue(output.contains("Audit log verification failed"));
+        assertFalse(output.contains("Command failed: Audit log verification failed"));
     }
 
     @Test
@@ -387,7 +464,12 @@ class MainTest {
         ConfigLoader.save(configPath, ConfigLoader.createDefault());
 
         Path authStore = home.resolve("auth.json");
-        AuthStore.saveCredential("openai", new AuthStore.AuthCredential("openai-token", "token", null, null, null));
+        runWithIsolatedHome(home, authStore, () ->
+            captureOutputChecked(() -> AuthStore.saveCredential(
+                "openai",
+                new AuthStore.AuthCredential("openai-token", "token", null, null, null)
+            ))
+        );
         final boolean[] hasCredentialAfterLogout = new boolean[1];
 
         String output = runWithIsolatedHome(home, authStore, () ->
@@ -980,8 +1062,12 @@ class MainTest {
         ConfigLoader.save(configPath, base);
         Path authStore = home.resolve("auth.json");
 
-        AuthStore.saveCredential("openai", new AuthStore.AuthCredential("openai-token", "token", null, null, null));
-        AuthStore.saveCredential("anthropic", new AuthStore.AuthCredential("anthropic-token", "token", null, null, null));
+        runWithIsolatedHome(home, authStore, () ->
+            captureOutputChecked(() -> {
+                AuthStore.saveCredential("openai", new AuthStore.AuthCredential("openai-token", "token", null, null, null));
+                AuthStore.saveCredential("anthropic", new AuthStore.AuthCredential("anthropic-token", "token", null, null, null));
+            })
+        );
         final boolean[] hasOpenai = new boolean[1];
         final boolean[] hasAnthropic = new boolean[1];
 
@@ -1039,6 +1125,17 @@ class MainTest {
         Path workspace = tempDir.resolve("workspace");
         Path builtin = tempDir.resolve(".jclaw").resolve("jclaw").resolve("skills").resolve("weather");
         Files.createDirectories(builtin);
+        Files.writeString(
+            builtin.resolve("manifest.json"),
+            """
+            {
+              "name": "weather",
+              "description": "Weather tool",
+              "version": "1.0.0",
+              "capabilities": ["read"]
+            }
+            """
+        );
         Files.writeString(
             builtin.resolve("SKILL.md"),
             "---\ndescription: \"Weather tool\"\n---\n# Weather\n"

@@ -146,15 +146,21 @@ public class OpenAIOAuthService {
 
         try {
             // Keep the local callback server alive only long enough for the user to complete browser login.
-            System.out.println("Open this URL to authenticate:");
-            System.out.println();
-            System.out.println(authorizeUrl);
-            System.out.println();
-            if (!openBrowser(authorizeUrl)) {
-                System.out.println("Could not open browser automatically. Open the URL manually.");
+            if (!quietTestOutput()) {
+                System.out.println("Open this URL to authenticate:");
+                System.out.println();
+                System.out.println(authorizeUrl);
+                System.out.println();
             }
-            System.out.println("If you are in a headless environment, use: jclaw auth login --provider openai --device-code");
-            System.out.println("Waiting for authentication in browser...");
+            if (!openBrowser(authorizeUrl)) {
+                if (!quietTestOutput()) {
+                    System.out.println("Could not open browser automatically. Open the URL manually.");
+                }
+            }
+            if (!quietTestOutput()) {
+                System.out.println("If you are in a headless environment, use: jclaw auth login --provider openai --device-code");
+                System.out.println("Waiting for authentication in browser...");
+            }
 
             String code = codeFuture.get(browserTimeout.toMillis(), TimeUnit.MILLISECONDS);
             return exchangeCodeForTokens(code, pkce.codeVerifier(), redirectUri);
@@ -176,14 +182,16 @@ public class OpenAIOAuthService {
             DeviceCodeResponse deviceCode = parseDeviceCodeResponse(responseBody);
             int intervalSeconds = normalizeDevicePollInterval(deviceCode.interval());
 
-            System.out.println();
-            System.out.println("To authenticate, open this URL in your browser:");
-            System.out.println();
-            System.out.println("  " + TextUtils.trimTrailingSlash(config.issuer()) + "/codex/device");
-            System.out.println();
-            System.out.println("Then enter this code: " + deviceCode.userCode());
-            System.out.println();
-            System.out.println("Waiting for authentication...");
+            if (!quietTestOutput()) {
+                System.out.println();
+                System.out.println("To authenticate, open this URL in your browser:");
+                System.out.println();
+                System.out.println("  " + TextUtils.trimTrailingSlash(config.issuer()) + "/codex/device");
+                System.out.println();
+                System.out.println("Then enter this code: " + deviceCode.userCode());
+                System.out.println();
+                System.out.println("Waiting for authentication...");
+            }
 
             Instant deadline = Instant.now().plus(deviceTimeout);
             while (Instant.now().isBefore(deadline)) {
@@ -531,5 +539,9 @@ public class OpenAIOAuthService {
     public record PkceCodes(String codeVerifier, String codeChallenge) {}
 
     record DeviceCodeResponse(String deviceAuthId, String userCode, int interval) {}
+
+    static boolean quietTestOutput() {
+        return Boolean.parseBoolean(System.getProperty("jclaw.test.quiet", "false"));
+    }
 }
 

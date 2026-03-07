@@ -18,10 +18,11 @@ The project supports three execution modes:
 Key capabilities include:
 
 - LLM provider abstraction with a unified backend path.
-- Rich tool support: file, shell, web search/fetch, cron, spawn/subagent, transcription.
+- Rich tool support: file, shell, web search/fetch, cron, spawn/subagent, transcription, and explicit skill activation.
 - Cron and heartbeat scheduling.
 - Multi-channel adapters for Telegram, Discord, Slack, and WhatsApp.
-- Dynamic skill management (`install`, `list`, `search`, `remove`, `show`).
+- Dynamic skill management (`install`, `list`, `search`, `remove`, `show`, `audit`).
+- Skill install scanning and installed-skill auditing.
 - OAuth/token credential workflows.
 - Session persistence and resumable state for routing replies.
 - Security-first defaults: strict workspace sandboxing, audited tool execution, provenance-aware trust filtering, rate-limited/authenticated gateway, and safe network/file tooling. Full list in [docs/SECURITY_FEATURES.md](docs/SECURITY_FEATURES.md).
@@ -149,6 +150,7 @@ java -jar target/JClaw-0.0.1.jar onboard
 This creates:
 
 - `~/.jclaw/config.json`
+- `~/.jclaw/policy.json`
 - `~/.jclaw/workspace/` from template files
 
 If config already exists, onboard prompts before overwrite.
@@ -198,6 +200,7 @@ If unknown command is passed, usage is printed.
 | `gateway` | Start gateway + channels + cron + heartbeat |
 | `cron` | Manage scheduled jobs |
 | `skills` | Install/list/remove/search skills |
+| `audit` | Verify tool audit logs |
 | `auth` | Manage provider auth metadata |
 | `migrate` | Copy legacy config/workspace to new location |
 | `version` | Show version (`--version`, `-v` aliases also available) |
@@ -315,10 +318,40 @@ java -jar target/JClaw-0.0.1.jar skills list
 java -jar target/JClaw-0.0.1.jar skills install skanga/jclaw-skills/weather
 java -jar target/JClaw-0.0.1.jar skills remove weather
 java -jar target/JClaw-0.0.1.jar skills search
+java -jar target/JClaw-0.0.1.jar skills audit
+java -jar target/JClaw-0.0.1.jar skills audit --json
 java -jar target/JClaw-0.0.1.jar skills show <skill-name>
 java -jar target/JClaw-0.0.1.jar skills install-builtin
 java -jar target/JClaw-0.0.1.jar skills list-builtin
 ```
+
+Runtime skill usage:
+
+- Installed skills are not activated by reading `SKILL.md` alone.
+- To use a skill during an agent run, the model must call `use_skill` with the skill name.
+- After activation, the next non-skill tool call is checked against that skill's declared capabilities.
+- Both remote installs and builtin installs are gated by manifest validation and the skill security scan.
+
+### `audit`
+
+```bash
+java -jar target/JClaw-0.0.1.jar audit verify
+java -jar target/JClaw-0.0.1.jar audit verify /path/to/tool-audit.jsonl
+```
+
+Remote `skills install` and `skills install-builtin` both validate `manifest.json` and scan skill content before writing it into the workspace. High-severity findings such as dangerous shell bootstrap patterns block installation.
+`skills audit` prints findings by default, supports `--json` for machine-readable output, and fails when blocking findings are present.
+`audit verify` fails when the audit chain is broken or tampered with.
+
+CLI exit codes:
+
+- `0`: success
+- `2`: argument or validation error, including invoking `jclaw` with no command
+- `3`: command failure
+- `4`: security or audit blocking failure
+- `5`: startup failure
+
+Security-sensitive command handlers should raise `CliSecurityFailureException` for policy denials, audit tampering, and skill admission-control blocks. Wrapped causes are still classified as exit code `4`.
 
 ### `gateway` API reference
 
@@ -405,6 +438,7 @@ java -jar target/JClaw-0.0.1.jar -v
 ## 4) Configuration reference
 
 Config file default: `~/.jclaw/config.json`
+Policy file default: `~/.jclaw/policy.json` (optional workspace override: `<workspace>/.jclaw/policy.json`)
 
 ### Config construction (Java code)
 
@@ -786,7 +820,7 @@ The active toolset depends on runtime context, but generally includes:
 - `subagent` runs a delegated task in isolated registry context.
 - `cron` lets the model create/manage scheduled jobs from conversations when available.
 - `message` lets the model route outbound messages to a channel/chat target.
-- `exec` is synchronous and intentionally constrained by provider/channel configuration.
+- `exec` is synchronous and intentionally constrained by provider/channel configuration.`r`n- `use_skill` explicitly activates an installed skill for the next non-skill tool call.
 
 ---
 
@@ -1067,6 +1101,7 @@ CLI text now runs through a terminal sanitizer before display so users see stabl
 - Extremely long assistant summary lines are truncated in the display layer with an ellipsis.
 
 This sanitizer is for display only and does not alter raw tool result payloads.
+
 
 
 

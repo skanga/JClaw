@@ -457,6 +457,85 @@ class OpenAIOAuthServiceTest {
         }
     }
 
+    @Test
+    void loginDeviceCodeSuppressesInstructionsWhenTestQuietEnabled() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext(
+            "/api/accounts/deviceauth/usercode",
+            exchange -> respondJson(
+                exchange,
+                200,
+                """
+                {
+                  "device_auth_id": "device-auth-id",
+                  "user_code": "ABCD-EFGH",
+                  "interval": "1"
+                }
+                """
+            )
+        );
+        server.createContext(
+            "/api/accounts/deviceauth/token",
+            exchange -> respondJson(
+                exchange,
+                200,
+                """
+                {
+                  "authorization_code": "auth-code",
+                  "code_verifier": "code-verifier"
+                }
+                """
+            )
+        );
+        server.createContext("/oauth/token", exchange -> respondJson(
+            exchange,
+            200,
+            """
+            {
+              "access_token": "device-access",
+              "refresh_token": "device-refresh",
+              "expires_in": 1200
+            }
+            """
+        ));
+        server.start();
+
+        var previousOut = System.out;
+        var previousErr = System.err;
+        var previousQuiet = System.getProperty("jclaw.test.quiet");
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+
+        try {
+            System.setProperty("jclaw.test.quiet", "true");
+            System.setOut(new java.io.PrintStream(out));
+            System.setErr(new java.io.PrintStream(out));
+            int port = server.getAddress().getPort();
+            OpenAIOAuthService service = new OpenAIOAuthService(
+                OkHttpClients.shared(),
+                new OpenAIOAuthService.OAuthConfig(
+                    "http://localhost:" + port,
+                    "test-client",
+                    "openid profile email offline_access",
+                    "codex_cli_rs",
+                    1455
+                )
+            );
+
+            AuthStore.AuthCredential credential = service.loginDeviceCode();
+            assertEquals("device-access", credential.accessToken());
+            assertEquals("", out.toString(StandardCharsets.UTF_8));
+        } finally {
+            if (previousQuiet == null) {
+                System.clearProperty("jclaw.test.quiet");
+            } else {
+                System.setProperty("jclaw.test.quiet", previousQuiet);
+            }
+            System.setOut(previousOut);
+            System.setErr(previousErr);
+            server.stop(0);
+        }
+    }
+
     private static String jwtWithAccount(String accountId) {
         String header = "{\"alg\":\"none\"}";
         String payload = """

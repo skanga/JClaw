@@ -89,7 +89,8 @@ public class ContextBuilder {
         if (!skills.isBlank()) {
             parts.add(new SkillsPart("# Skills\n\n"
                 + "The following skills extend your capabilities. "
-                + "To use a skill, read its SKILL.md file using the read_file tool.\n\n"
+                + "To activate a skill, call the use_skill tool with the skill name. "
+                + "You may read its SKILL.md file for guidance, but reading the file alone does not activate it.\n\n"
                 + skills));
         }
 
@@ -136,7 +137,8 @@ public class ContextBuilder {
         if (!skills.isBlank()) {
             parts.add(new SkillsPart("# Skills\n\n"
                 + "The following skills extend your capabilities. "
-                + "To use a skill, read its SKILL.md file using the read_file tool.\n\n"
+                + "To activate a skill, call the use_skill tool with the skill name. "
+                + "You may read its SKILL.md file for guidance, but reading the file alone does not activate it.\n\n"
                 + skills));
         }
 

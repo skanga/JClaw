@@ -13,6 +13,10 @@ class AuditRecordTest {
     @Test
     void argumentsDefaultToEmptyMap() {
         AuditRecord record = new AuditRecord(
+            "entry-1",
+            "",
+            "",
+            "",
             "session-1",
             "read_file",
             "call-1",
@@ -31,6 +35,9 @@ class AuditRecordTest {
     void canDeserializeExpectedAuditFields() throws JsonProcessingException {
         String json = """
             {
+              "entry_id": "entry-1",
+              "previous_hash": "",
+              "hash": "abc123",
               "session_key": "session-1",
               "tool": "write_file",
               "call_id": "call-2",
@@ -47,6 +54,10 @@ class AuditRecordTest {
         JsonNode node = JsonMappers.json().readTree(json);
         AuditRecord record = JsonMappers.json().treeToValue(node, AuditRecord.class);
 
+        assertEquals("entry-1", record.entryId());
+        assertEquals("", record.previousHash());
+        assertEquals("abc123", record.hash());
+        assertEquals("", record.activeSkill());
         assertEquals("session-1", record.sessionKey());
         assertEquals("write_file", record.tool());
         assertEquals("call-2", record.callId());

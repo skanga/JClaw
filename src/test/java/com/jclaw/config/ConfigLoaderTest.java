@@ -10,6 +10,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigLoaderTest {
     @Test
+    void defaultPolicyPathUsesJclawHome(@TempDir Path homeDir) {
+        String previousHome = System.getProperty("user.home");
+        try {
+            System.setProperty("user.home", homeDir.toString());
+            assertEquals(homeDir.resolve(".jclaw").resolve("policy.json"), ConfigLoader.getDefaultPolicyPath());
+        } finally {
+            System.setProperty("user.home", previousHome);
+        }
+    }
+
+    @Test
     void loadsValidConfigFromFile(@TempDir Path tempDir) throws Exception {
         Path configFile = tempDir.resolve("config.json");
         Files.writeString(configFile, """

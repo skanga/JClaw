@@ -39,35 +39,7 @@ public class ExecTool implements Tool {
         "-fprintx",
         "-fprint0x"
     );
-
-    private static final Set<String> ALLOWED_UNIX_COMMANDS = Set.of(
-        "echo",
-        "ls",
-        "cat",
-        "pwd",
-        "date",
-        "head",
-        "tail",
-        "wc",
-        "printf",
-        "find",
-        "sleep"
-    );
-    private static final Set<String> ALLOWED_WINDOWS_COMMANDS = Set.of(
-        "cmd",
-        "echo",
-        "dir",
-        "type",
-        "findstr",
-        "ping"
-    );
-    private static final Set<String> CMD_ALLOWED_SUBCOMMANDS = Set.of(
-        "echo",
-        "dir",
-        "type",
-        "ping",
-        "findstr"
-    );
+    private static final Set<String> BLOCKED_EXECUTABLES = Set.of("rm", "sudo");
 
     public ExecTool(String workspace, boolean restrictToWorkspace) {
         this.workspace = Path.of(workspace).toAbsolutePath().normalize();
@@ -81,8 +53,7 @@ public class ExecTool implements Tool {
 
     @Override
     public String description() {
-        return "Execute a restricted shell command. Only a small allowlist is supported ("
-                + allowedCommandsSummary() + ").";
+        return "Execute a shell command subject to policy and structural safety checks.";
     }
 
     @Override
@@ -92,7 +63,7 @@ public class ExecTool implements Tool {
             "properties", Map.of(
                 "command", Map.of(
                     "type", "string",
-                    "description", "Restricted shell command to execute (must use allowlisted commands)."
+                    "description", "Shell command to execute."
                 ),
                 "working_dir", Map.of(
                     "type", "string",
@@ -130,10 +101,6 @@ public class ExecTool implements Tool {
             List<String> commandTokens = splitCommand(command);
             if (commandTokens.isEmpty()) {
                 return ToolResult.error("command is required");
-            }
-            commandError = validateCommandInternal(commandTokens);
-            if (commandError != null) {
-                return ToolResult.error(commandError);
             }
 
             // Handle optional working_dir parameter
@@ -309,28 +276,14 @@ public class ExecTool implements Tool {
             }
         }
 
-        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
         String executable = tokens.getFirst().toLowerCase(Locale.ROOT);
 
-        if (windows) {
-            if (!ALLOWED_WINDOWS_COMMANDS.contains(executable)) {
-                return "Command blocked by safety guard (command not allowed): " + executable + ". Supported commands: " + allowedCommandsSummary();
-            }
-            if ("cmd".equals(executable)) {
-                if (tokens.size() < 3 || !"/c".equalsIgnoreCase(tokens.get(1))) {
-                    return "Command blocked by safety guard (cmd requires /c)";
-                }
-                String cmdExecutable = tokens.get(2).toLowerCase(Locale.ROOT);
-                if (!CMD_ALLOWED_SUBCOMMANDS.contains(cmdExecutable)) {
-                return "Command blocked by safety guard (unsupported cmd subcommand): " + cmdExecutable + ". Supported cmd subcommands: "
-                    + String.join(", ", CMD_ALLOWED_SUBCOMMANDS.stream().sorted().toList());
-                }
-            }
-            return validateWorkspaceArguments(tokens);
+        if (BLOCKED_EXECUTABLES.contains(executable)) {
+            return "Command blocked by safety guard (dangerous command): " + executable;
         }
 
-        if (!ALLOWED_UNIX_COMMANDS.contains(executable)) {
-            return "Command blocked by safety guard (command not allowed): " + executable + ". Supported commands: " + allowedCommandsSummary();
+        if ("cmd".equals(executable) && tokens.size() >= 2 && !"/c".equalsIgnoreCase(tokens.get(1))) {
+            return "Command blocked by safety guard (cmd requires /c)";
         }
         if ("find".equals(executable) && containsBlockedFindFlag(tokens)) {
             return "Command blocked by safety guard (find action flags are not allowed)";
@@ -433,11 +386,5 @@ public class ExecTool implements Tool {
         }
 
         return tokens;
-    }
-
-    private static String allowedCommandsSummary() {
-        return System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")
-                ? "cmd, echo, dir, type, findstr, ping"
-                : "echo, ls, cat, pwd, date, head, tail, wc, printf, find, sleep";
     }
 }

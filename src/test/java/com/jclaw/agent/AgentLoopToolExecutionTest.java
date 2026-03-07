@@ -160,6 +160,62 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
+    void useSkillExecutionWritesActiveSkillIntoAuditLog(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault()
+            .withAudit(new Config.AuditConfig(true, ".jclaw/tool-audit.jsonl", 5_000_000L));
+        Path skillDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activate ops",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Run shell",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("done", List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        agent.processDirect("use ops", "session-a");
+
+        Path auditFile = tempDir.resolve(".jclaw/tool-audit.jsonl");
+        List<String> lines = Files.readAllLines(auditFile);
+        assertEquals(2, lines.size());
+
+        JsonNode activation = MAPPER.readTree(lines.get(0));
+        JsonNode exec = MAPPER.readTree(lines.get(1));
+        assertEquals("skill_activated", activation.path("event_type").asText());
+        assertEquals("", activation.path("active_skill").asText());
+        assertEquals("tool_success", exec.path("event_type").asText());
+        assertEquals("ops", exec.path("active_skill").asText());
+        assertEquals("exec", exec.path("tool").asText());
+    }
+
+    @Test
     void returnsResponseWithNoToolCalls(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
 
@@ -379,6 +435,45 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
+    void execToolCallHonorsWorkspacePolicyDenial(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path policyDir = tempDir.resolve(".jclaw");
+        Files.createDirectories(policyDir);
+        String command = isWindows() ? "cmd /c echo hi" : "echo hi";
+        Files.writeString(policyDir.resolve("policy.json"), """
+            {
+              "shell": {
+                "allow": ["echo"],
+                "deny": ["echo"]
+              }
+            }
+            """);
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Trying exec",
+                        List.of(new ToolCall("call-1", "exec", Map.of("command", command))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("run echo", "session-a");
+
+        assertTrue(response.toLowerCase().contains("policy"));
+        assertTrue(response.toLowerCase().contains("blocked"));
+    }
+
+    @Test
     void processDirectHonorsCancelledContext(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
         LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
@@ -395,6 +490,388 @@ class AgentLoopToolExecutionTest {
 
         assertTrue(response.toLowerCase().contains("cancel"));
         assertTrue(response.contains("unit-test cancellation"));
+    }
+
+    @Test
+    void processDirectCapturesMemorableUserInputIntoStructuredMemory(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
+            "Understood.",
+            List.of(),
+            "end_turn"
+        );
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("Remember that I prefer concise responses.", "session-a");
+
+        assertEquals("Understood.", response);
+        StructuredMemoryStore store = new StructuredMemoryStore(tempDir.toString());
+        assertTrue(store.topItems(10).stream().anyMatch(item ->
+            item.category().equals("preferences")
+                && item.content().contains("prefer concise responses")
+        ));
+    }
+
+    @Test
+    void processDirectStagesCandidateMemoryWithSourceSession(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
+            "Understood.",
+            List.of(),
+            "end_turn"
+        );
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("We usually put gateway docs under docs/gateway.", "session-a");
+
+        assertEquals("Understood.", response);
+        CandidateMemoryStore store = new CandidateMemoryStore(tempDir.toString());
+        assertEquals(1, store.list(10).size());
+        assertEquals("session-a", store.list(10).getFirst().sourceSession());
+    }
+
+    @Test
+    void processDirectIgnoresTransientInstructionForTieredMemory(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        LLMProvider provider = (messages, tools) -> new LLMProvider.LLMResponse(
+            "Understood.",
+            List.of(),
+            "end_turn"
+        );
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("Use git status before making changes.", "session-a");
+
+        assertEquals("Understood.", response);
+        StructuredMemoryStore durable = new StructuredMemoryStore(tempDir.toString());
+        CandidateMemoryStore candidates = new CandidateMemoryStore(tempDir.toString());
+        assertEquals(0, durable.topItems(10).size());
+        assertEquals(0, candidates.list(10).size());
+    }
+
+    @Test
+    void readingSkillFileDoesNotActivateRuntimeCapabilities(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path skillDir = tempDir.resolve("skills").resolve("weather");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("SKILL.md"), """
+            ---
+            name: weather
+            description: Weather helper
+            capabilities:
+              - read
+            ---
+            Read weather files before responding.
+            """);
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Reading skill",
+                        List.of(new ToolCall("call-1", "read_file", Map.of("path", "skills/weather/SKILL.md"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Trying exec anyway",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("use the weather skill", "session-a");
+
+        assertFalse(response.contains("active skill capabilities"));
+        assertTrue(response.toLowerCase().contains("hi"));
+    }
+
+    @Test
+    void readingSkillFileDoesNotCreateConsumableSkillScope(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path skillDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), """
+            ---
+            name: ops
+            description: Operations helper
+            ---
+            Use shell commands carefully.
+            """);
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Reading skill",
+                        List.of(new ToolCall("call-1", "read_file", Map.of("path", "skills/ops/SKILL.md"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "First exec",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 3) {
+                    if (!messages.getLast().content().toLowerCase().contains("hi")) {
+                        return new LLMResponse("first exec failed", List.of(), "end_turn");
+                    }
+                    return new LLMResponse(
+                        "Second exec should be blocked",
+                        List.of(new ToolCall("call-3", "exec", Map.of("command", isWindows() ? "cmd /c echo again" : "echo again"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("use the ops skill", "session-a");
+
+        assertFalse(response.contains("first exec failed"));
+        assertTrue(response.toLowerCase().contains("again"));
+    }
+
+    @Test
+    void useSkillActivatesRuntimeCapabilitiesForNextToolCall(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path skillDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activating skill",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Exec now",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("use the ops skill", "session-a");
+
+        assertFalse(response.contains("active skill capabilities"));
+        assertTrue(response.toLowerCase().contains("hi"));
+    }
+
+    @Test
+    void useSkillScopePersistsAcrossMultiStepToolCalls(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path skillDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activating skill",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "First exec",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 3) {
+                    return new LLMResponse(
+                        "Second exec should still be allowed",
+                        List.of(new ToolCall("call-3", "exec", Map.of("command", isWindows() ? "cmd /c echo again" : "echo again"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("use the ops skill", "session-a");
+
+        assertFalse(response.contains("active skill capabilities"));
+        assertTrue(response.toLowerCase().contains("again"));
+    }
+
+    @Test
+    void useSkillActivationReplacesPreviousSkillScope(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path opsDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(opsDir);
+        Files.writeString(opsDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(opsDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        Path docsDir = tempDir.resolve("skills").resolve("docs");
+        Files.createDirectories(docsDir);
+        Files.writeString(docsDir.resolve("manifest.json"), """
+            {
+              "name": "docs",
+              "description": "Docs helper",
+              "version": "1.0.0",
+              "capabilities": ["read"]
+            }
+            """);
+        Files.writeString(docsDir.resolve("SKILL.md"), "Read docs carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activating ops",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Switch to docs",
+                        List.of(new ToolCall("call-2", "use_skill", Map.of("skill", "docs"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 3) {
+                    return new LLMResponse(
+                        "Exec should now be blocked",
+                        List.of(new ToolCall("call-3", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("switch skills", "session-a");
+
+        assertTrue(response.contains("active skill capabilities"));
+        assertTrue(response.contains("shell"));
+    }
+
+    @Test
+    void clearSkillRemovesActiveSkillScopeBeforeLaterToolCall(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault();
+        Path opsDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(opsDir);
+        Files.writeString(opsDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(opsDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activate ops",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Clear skill",
+                        List.of(new ToolCall("call-2", "clear_skill", Map.of())),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 3) {
+                    return new LLMResponse(
+                        "Exec should now be unrestricted by skill gating",
+                        List.of(new ToolCall("call-3", "exec", Map.of("command", isWindows() ? "cmd /c echo hi" : "echo hi"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("Observed: " + messages.getLast().content(), List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        String response = agent.processDirect("activate then clear", "session-a");
+
+        assertFalse(response.contains("active skill capabilities"));
+        assertTrue(response.toLowerCase().contains("hi"));
     }
 
     private Tool createMockTool(String name, List<String> executionLog) {
@@ -420,5 +897,9 @@ class AgentLoopToolExecutionTest {
                 return ToolResult.success(name + " executed");
             }
         };
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name").toLowerCase().contains("win");
     }
 }

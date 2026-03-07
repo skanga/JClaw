@@ -16,11 +16,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class CommandHandlerTest {
     @Test
     void onboardCreatesDefaultConfigAndWorkspace(@TempDir Path homeDir) throws Exception {
-        runWithHome(homeDir, null, out -> {
+        withQuietProperty("false", () -> runWithHome(homeDir, null, out -> {
             CommandHandler.onboard();
 
             Path configPath = homeDir.resolve(".jclaw/config.json");
+            Path policyPath = homeDir.resolve(".jclaw/policy.json");
             assertTrue(Files.exists(configPath), "Config should be created");
+            assertTrue(Files.exists(policyPath), "Policy should be created");
 
             String output = out.toString(StandardCharsets.UTF_8);
             assertTrue(output.contains("JClaw is ready!"));
@@ -32,7 +34,7 @@ class CommandHandlerTest {
             assertTrue(Files.exists(workspace.resolve("memory")));
             assertTrue(Files.exists(workspace.resolve("skills")));
             assertDoesNotThrow(() -> ConfigLoader.load(configPath));
-        });
+        }));
     }
 
     @Test
@@ -44,7 +46,9 @@ class CommandHandlerTest {
             CommandHandler.onboard();
 
             Path configPath = homeDir.resolve(".jclaw/config.json");
+            Path policyPath = homeDir.resolve(".jclaw/policy.json");
             assertTrue(Files.exists(configPath), "Config should be created");
+            assertTrue(Files.exists(policyPath), "Policy should be created");
 
             Path workspace = homeDir.resolve(".jclaw/workspace");
             assertTrue(Files.exists(workspace.resolve("sessions")));
@@ -61,13 +65,13 @@ class CommandHandlerTest {
         String priorBody = "{ \"agents\": {\"defaults\": {\"workspace\": \"~/.jclaw/workspace\",\"provider\":\"anthropic\",\"model\":\"claude\",\"max_tokens\":8192,\"max_tool_iterations\":20,\"temperature\":0.7,\"restrict_to_workspace\":true}}}";
         Files.writeString(configPath, priorBody);
 
-        runWithHome(homeDir, "n\n", out -> {
+        withQuietProperty("false", () -> runWithHome(homeDir, "n\n", out -> {
             CommandHandler.onboard();
             String output = out.toString(StandardCharsets.UTF_8);
             assertTrue(output.contains("Config already exists"));
             assertTrue(output.contains("Overwrite? (y/n):"));
             assertTrue(output.contains("Aborted."));
-        });
+        }));
 
         assertEquals(priorBody, Files.readString(configPath));
     }
@@ -79,14 +83,32 @@ class CommandHandlerTest {
         String priorBody = "{ \"agents\": {\"defaults\": {\"workspace\": \"~/.jclaw/old\",\"provider\":\"anthropic\",\"model\":\"claude\",\"max_tokens\":1,\"max_tool_iterations\":1,\"temperature\":0.1,\"restrict_to_workspace\":true}}}";
         Files.writeString(configPath, priorBody);
 
-        runWithHome(homeDir, "y\n", out -> {
+        withQuietProperty("false", () -> runWithHome(homeDir, "y\n", out -> {
             CommandHandler.onboard();
             String output = out.toString(StandardCharsets.UTF_8);
             assertTrue(output.contains("JClaw is ready!"));
-        });
+        }));
 
         String newConfig = Files.readString(configPath);
         assertNotEquals(priorBody, newConfig);
+    }
+
+    @Test
+    void onboardSuppressesPromptOutputWhenTestQuietEnabled(@TempDir Path homeDir) throws Exception {
+        String previous = System.getProperty("jclaw.test.quiet");
+        try {
+            System.setProperty("jclaw.test.quiet", "true");
+            runWithHome(homeDir, null, out -> {
+                CommandHandler.onboard();
+                assertEquals("", out.toString(StandardCharsets.UTF_8));
+            });
+        } finally {
+            if (previous == null) {
+                System.clearProperty("jclaw.test.quiet");
+            } else {
+                System.setProperty("jclaw.test.quiet", previous);
+            }
+        }
     }
 
     @FunctionalInterface
@@ -153,5 +175,28 @@ class CommandHandlerTest {
             System.setOut(previousOut);
             System.setErr(previousErr);
         }
+    }
+
+    private void withQuietProperty(String value, ThrowingRunnable action) throws Exception {
+        String previous = System.getProperty("jclaw.test.quiet");
+        try {
+            if (value == null) {
+                System.clearProperty("jclaw.test.quiet");
+            } else {
+                System.setProperty("jclaw.test.quiet", value);
+            }
+            action.run();
+        } finally {
+            if (previous == null) {
+                System.clearProperty("jclaw.test.quiet");
+            } else {
+                System.setProperty("jclaw.test.quiet", previous);
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface ThrowingRunnable {
+        void run() throws Exception;
     }
 }

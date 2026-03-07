@@ -100,7 +100,8 @@ class CronToolTest {
         ));
 
         assertTrue(result.isError());
-        assertTrue(result.forLLM().toLowerCase(java.util.Locale.ROOT).contains("not allowed"));
+        String message = result.forLLM().toLowerCase(java.util.Locale.ROOT);
+        assertTrue(message.contains("blocked") || message.contains("dangerous"));
     }
 
     @Test

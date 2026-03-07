@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -75,25 +76,74 @@ public class AuditLogger {
         boolean success,
         String error
     ) {
-        AuditRecord record = new AuditRecord(
-            sessionKey,
-            tool,
-            callId,
-            durationMs,
-            success,
-            error,
-            Instant.now(clock).toString(),
-            sanitizeArguments(arguments)
-        );
-        writeLine(record);
+        writeLine(sessionKey, tool, callId, arguments, durationMs, success, error, inferEventType(success, error), null);
     }
 
-    private synchronized void writeLine(AuditRecord record) {
+    public void log(
+        String sessionKey,
+        String tool,
+        String callId,
+        Map<String, Object> arguments,
+        long durationMs,
+        boolean success,
+        String error,
+        String eventType
+    ) {
+        writeLine(sessionKey, tool, callId, arguments, durationMs, success, error, eventType, null);
+    }
+
+    public void log(
+        String sessionKey,
+        String tool,
+        String callId,
+        Map<String, Object> arguments,
+        long durationMs,
+        boolean success,
+        String error,
+        String eventType,
+        String activeSkill
+    ) {
+        writeLine(sessionKey, tool, callId, arguments, durationMs, success, error, eventType, activeSkill);
+    }
+
+    private synchronized void writeLine(
+        String sessionKey,
+        String tool,
+        String callId,
+        Map<String, Object> arguments,
+        long durationMs,
+        boolean success,
+        String error,
+        String eventType,
+        String activeSkill
+    ) {
         try {
             Path parent = path.getParent();
             if (parent != null) {
                 Files.createDirectories(parent);
             }
+            String previousHash = readLastHash();
+            String timestamp = Instant.now(clock).toString();
+            String entryId = timestamp + ":" + (callId == null ? "unknown" : callId);
+            Map<String, Object> sanitizedArguments = sanitizeArguments(arguments);
+            String effectiveEventType = eventType == null ? "" : eventType;
+            String effectiveActiveSkill = activeSkill == null ? "" : activeSkill;
+            String hash = computeHash(entryId, previousHash, effectiveEventType, effectiveActiveSkill, sessionKey, tool, callId, durationMs, success, error, timestamp, sanitizedArguments);
+            AuditRecord record = new AuditRecord(
+                entryId,
+                previousHash,
+                hash,
+                effectiveEventType,
+                effectiveActiveSkill,
+                sessionKey,
+                tool,
+                callId,
+                durationMs,
+                success,
+                error,
+                timestamp,
+                sanitizedArguments
+            );
             String line = MAPPER.writeValueAsString(record) + System.lineSeparator();
             rotateIfNeeded(line.length());
             Files.writeString(
@@ -107,6 +157,18 @@ public class AuditLogger {
             // Best-effort: audit failures should never break tool execution.
             log.warn("Failed to write audit log {}: {}", path, e.getMessage());
         }
+    }
+
+    private String readLastHash() throws IOException {
+        if (!Files.exists(path)) {
+            return "";
+        }
+        List<String> lines = Files.readAllLines(path);
+        if (lines.isEmpty()) {
+            return "";
+        }
+        AuditRecord last = MAPPER.readValue(lines.getLast(), AuditRecord.class);
+        return last.hash();
     }
 
     private void rotateIfNeeded(long incomingLength) throws IOException {
@@ -193,5 +255,70 @@ public class AuditLogger {
 
     private String normalizeKey(String key) {
         return key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    private String computeHash(
+        String entryId,
+        String previousHash,
+        String eventType,
+        String activeSkill,
+        String sessionKey,
+        String tool,
+        String callId,
+        long durationMs,
+        boolean success,
+        String error,
+        String timestamp,
+        Map<String, Object> arguments
+    ) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            String canonical = String.join("|",
+                safe(entryId),
+                safe(previousHash),
+                safe(eventType),
+                safe(activeSkill),
+                safe(sessionKey),
+                safe(tool),
+                safe(callId),
+                Long.toString(durationMs),
+                Boolean.toString(success),
+                safe(error),
+                safe(timestamp),
+                MAPPER.writeValueAsString(arguments)
+            );
+            byte[] bytes = digest.digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IOException("failed to compute audit hash: " + e.getMessage(), e);
+        }
+    }
+
+    private String safe(String value) {
+        return value == null ? "" : value;
+    }
+
+    private String inferEventType(boolean success, String error) {
+        if (success) {
+            return "tool_success";
+        }
+        if (error == null) {
+            return "tool_error";
+        }
+        String normalized = error.toLowerCase(Locale.ROOT);
+        if (normalized.contains("policy")) {
+            return "policy_denied";
+        }
+        if (normalized.contains("dry-run")) {
+            return "dry_run";
+        }
+        if (normalized.contains("not found")) {
+            return "tool_missing";
+        }
+        return "tool_error";
     }
 }

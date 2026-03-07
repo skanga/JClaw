@@ -66,6 +66,10 @@ public class ConfigLoader {
         return Path.of(System.getProperty("user.home"), ".jclaw", "config.json");
     }
 
+    public static Path getDefaultPolicyPath() {
+        return Path.of(System.getProperty("user.home"), ".jclaw", "policy.json");
+    }
+
     private static void validate(Config config, Path configPath) throws IOException {
         List<String> errors = new ArrayList<>();
 

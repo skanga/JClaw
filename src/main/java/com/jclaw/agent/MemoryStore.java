@@ -24,6 +24,7 @@ public class MemoryStore {
     private final Path memoryDir;
     private final Path memoryFile;
     private final Clock clock;
+    private final StructuredMemoryStore structuredMemoryStore;
 
     public MemoryStore(String workspace) {
         this(workspace, Clock.systemDefaultZone());
@@ -33,6 +34,7 @@ public class MemoryStore {
         this.memoryDir = Path.of(workspace, "memory");
         this.memoryFile = memoryDir.resolve("MEMORY.md");
         this.clock = clock == null ? Clock.systemDefaultZone() : clock;
+        this.structuredMemoryStore = new StructuredMemoryStore(workspace);
         try {
             Files.createDirectories(memoryDir);
         } catch (IOException e) {
@@ -51,6 +53,11 @@ public class MemoryStore {
         String recentNotes = getRecentDailyNotes(3);
         if (!recentNotes.isEmpty()) {
             sections.add("## Recent Daily Notes\n\n" + recentNotes);
+        }
+
+        String structuredMemory = structuredMemoryStore.buildContextSection(5);
+        if (!structuredMemory.isEmpty()) {
+            sections.add(structuredMemory);
         }
 
         if (sections.isEmpty()) {

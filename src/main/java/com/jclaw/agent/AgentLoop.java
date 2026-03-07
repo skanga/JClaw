@@ -5,7 +5,11 @@ import com.jclaw.config.Config;
 import com.jclaw.cron.CronService;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.runtime.ExecutionContext;
+import com.jclaw.security.ActionPolicy;
+import com.jclaw.security.ActionPolicyEngine;
+import com.jclaw.security.ActionPolicyLoader;
 import com.jclaw.session.Message;
+import com.jclaw.skills.SkillsLoader;
 import com.jclaw.session.SessionManager;
 import com.jclaw.tools.*;
 import com.jclaw.util.AuditLogger;
@@ -14,9 +18,11 @@ import com.jclaw.util.TextUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,7 +45,10 @@ public class AgentLoop {
     private final String workspace;
     private final boolean restrictToWorkspace;
     private final ContextBuilder contextBuilder;
+    private final MemoryCaptureService memoryCaptureService;
+    private final SkillsLoader skillsLoader;
     private final TrustPolicy trustPolicy;
+    private final ActionPolicy actionPolicy;
     private final Set<String> summarizing;
     private volatile MessageTool.SendCallback messageSendCallback;
 
@@ -52,10 +61,23 @@ public class AgentLoop {
             && config.agents().defaults().restrictToWorkspace();
         this.sessionManager = new SessionManager(workspace);
         this.messageTool = new MessageTool();
+        this.actionPolicy = loadActionPolicy(workspace);
         AuditLogger auditLogger = createAuditLogger(workspace, config);
         this.toolRegistry = createToolRegistry(workspace, config, messageTool, auditLogger);
         this.trustPolicy = TrustPolicy.fromConfig(config != null ? config.trust() : null);
         this.contextBuilder = new ContextBuilder(workspace, toolRegistry, trustPolicy);
+        StructuredMemoryStore structuredMemoryStore = new StructuredMemoryStore(workspace);
+        this.memoryCaptureService = new MemoryCaptureService(
+            structuredMemoryStore,
+            workspace,
+            new MemoryClassifier(),
+            new MemoryPromotionPolicy(2)
+        );
+        this.skillsLoader = new SkillsLoader(
+            workspace,
+            Path.of(System.getProperty("user.home"), ".jclaw").toString(),
+            Path.of("").toAbsolutePath().resolve("skills").normalize().toString()
+        );
         this.maxIterations = config.agents() != null && config.agents().defaults() != null
             ? config.agents().defaults().maxToolIterations()
             : MAX_ITERATIONS;
@@ -64,6 +86,14 @@ public class AgentLoop {
             : DEFAULT_CONTEXT_WINDOW;
         this.summarizing = ConcurrentHashMap.newKeySet();
         installAsyncCallbacks();
+    }
+
+    private ActionPolicy loadActionPolicy(String workspace) {
+        try {
+            return new ActionPolicyLoader().loadForWorkspace(Path.of(workspace));
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to load action policy: " + e.getMessage(), e);
+        }
     }
 
     private ToolRegistry createToolRegistry(
@@ -96,7 +126,7 @@ public class AgentLoop {
         AuditLogger auditLogger
     ) {
         boolean restrict = restrictToWorkspace;
-        ToolRegistry registry = new ToolRegistry(auditLogger);
+        ToolRegistry registry = new ToolRegistry(auditLogger, new ActionPolicyEngine(actionPolicy));
 
         // Filesystem tools
         registry.register(new ReadFileTool(workspace, restrict));
@@ -105,6 +135,8 @@ public class AgentLoop {
         registry.register(new EditFileTool(workspace, restrict));
         registry.register(new AppendFileTool(workspace, restrict));
         registry.register(new ExecTool(workspace, restrict));
+        registry.register(new UseSkillTool(skillsLoaderForWorkspace(workspace)));
+        registry.register(new ClearSkillTool());
 
         // Web search tool
         registerWebSearchTool(registry, config);
@@ -119,6 +151,14 @@ public class AgentLoop {
         registry.register(messageTool);
 
         return registry;
+    }
+
+    private SkillsLoader skillsLoaderForWorkspace(String workspace) {
+        return new SkillsLoader(
+            workspace,
+            Path.of(System.getProperty("user.home"), ".jclaw").toString(),
+            Path.of("").toAbsolutePath().resolve("skills").normalize().toString()
+        );
     }
 
     private AuditLogger createAuditLogger(String workspace, Config config) {
@@ -225,6 +265,7 @@ public class AgentLoop {
         // Save final assistant message
         if (!providerFailed && finalContent != null && !finalContent.isEmpty()) {
             sessionManager.addMessage(sessionKey, new Message("assistant", finalContent));
+            captureStructuredMemory(userMessage, finalContent, sessionKey);
         }
 
         // Save session (atomically) - log error but don't fail the request
@@ -286,6 +327,7 @@ public class AgentLoop {
 
         if (!providerFailed && finalContent != null && !finalContent.isEmpty()) {
             sessionManager.addMessage(heartbeatSessionKey, new Message("assistant", finalContent));
+            captureStructuredMemory(userMessage, finalContent, promptSessionKey);
         }
 
         try {
@@ -309,6 +351,7 @@ public class AgentLoop {
      */
     private String runLLMIterationLoop(List<Message> messages, String sessionKey, ExecutionContext context) {
         List<Message> workingMessages = new ArrayList<>(messages);
+        ActiveSkillScope activeSkillScope = null;
         String finalContent = "";
         int iteration = 0;
         ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
@@ -374,6 +417,12 @@ public class AgentLoop {
                 try {
                     Map<String, Object> arguments = toolCall.arguments() == null ? Map.of() : toolCall.arguments();
                     String[] sessionContext = parseSessionContext(sessionKey);
+                    Set<String> capabilityScope = null;
+                    String activeSkillName = null;
+                    if (!"use_skill".equals(toolCall.name()) && activeSkillScope != null) {
+                        capabilityScope = activeSkillScope.capabilities();
+                        activeSkillName = activeSkillScope.skillName();
+                    }
                     result = toolRegistry.executeWithContext(
                         toolCall.name(),
                         arguments,
@@ -381,8 +430,16 @@ public class AgentLoop {
                         sessionContext[1],
                         sessionKey,
                         toolCall.id(),
+                        capabilityScope,
+                        activeSkillName,
                         requestContext
                     );
+                    ActiveSkillScope activatedFromUseSkill = activateSkillFromUseSkill(toolCall.name(), result);
+                    if (activatedFromUseSkill != null) {
+                        activeSkillScope = activatedFromUseSkill;
+                    } else if (clearedSkillFromResult(toolCall.name(), result)) {
+                        activeSkillScope = null;
+                    }
                 } catch (Exception e) {
                     log.error("Tool execution failed: {}", toolCall.name(), e);
                     result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
@@ -757,5 +814,48 @@ public class AgentLoop {
             return "Request cancelled.";
         }
         return "Request cancelled: " + detail;
+    }
+
+    private void captureStructuredMemory(String userMessage, String assistantMessage, String sourceSession) {
+        try {
+            memoryCaptureService.captureFromConversation(userMessage, assistantMessage, sourceSession);
+        } catch (IOException e) {
+            log.warn("Failed to capture structured memory from conversation: {}", e.getMessage());
+        }
+    }
+
+    private ActiveSkillScope activateSkillFromUseSkill(String toolName, ToolResult result) {
+        if (!"use_skill".equals(toolName) || result == null || result.isError()) {
+            return null;
+        }
+        Object rawSkill = result.metadata().get("skill");
+        Object rawCapabilities = result.metadata().get("capabilities");
+        if (!(rawSkill instanceof String skillName) || skillName.isBlank()) {
+            return null;
+        }
+        if (!(rawCapabilities instanceof List<?> list)) {
+            return null;
+        }
+        LinkedHashSet<String> capabilities = new LinkedHashSet<>();
+        for (Object item : list) {
+            if (item != null) {
+                String value = String.valueOf(item).trim();
+                if (!value.isBlank()) {
+                    capabilities.add(value);
+                }
+            }
+        }
+        if (capabilities.isEmpty()) {
+            return null;
+        }
+        log.info("Activated runtime skill via use_skill for {}: {}", skillName, capabilities);
+        return new ActiveSkillScope(skillName, capabilities);
+    }
+
+    private boolean clearedSkillFromResult(String toolName, ToolResult result) {
+        if (!"clear_skill".equals(toolName) || result == null || result.isError()) {
+            return false;
+        }
+        return Boolean.TRUE.equals(result.metadata().get("cleared"));
     }
 }

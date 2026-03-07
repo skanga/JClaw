@@ -33,6 +33,9 @@ class AuditLoggerTest {
 
         JsonNode first = MAPPER.readTree(lines.get(0));
         JsonNode second = MAPPER.readTree(lines.get(1));
+        assertTrue(first.path("entry_id").isTextual());
+        assertTrue(first.path("hash").isTextual());
+        assertTrue(first.path("previous_hash").isTextual());
         assertEquals("session-a", first.path("session_key").asText());
         assertEquals("call-1", first.path("call_id").asText());
         assertEquals("read_file", first.path("tool").asText());
@@ -46,6 +49,7 @@ class AuditLoggerTest {
         assertEquals(15, second.path("duration_ms").asInt());
         assertEquals(false, second.path("success").asBoolean());
         assertEquals("permission denied", second.path("error").asText());
+        assertEquals(first.path("hash").asText(), second.path("previous_hash").asText());
     }
 
     @Test
@@ -118,6 +122,17 @@ class AuditLoggerTest {
         } finally {
             Files.deleteIfExists(path);
         }
+    }
+
+    @Test
+    void writesActiveSkillWhenProvided(@TempDir Path tempDir) throws Exception {
+        Path path = tempDir.resolve("audit.jsonl");
+        AuditLogger logger = new AuditLogger(path, 50, Clock.systemUTC(), 5_000_000L);
+
+        logger.log("session-skill", "exec", "call-skill", Map.of("command", "echo hi"), 3, true, null, "tool_success", "ops");
+
+        JsonNode record = MAPPER.readTree(Files.readAllLines(path).getFirst());
+        assertEquals("ops", record.path("active_skill").asText());
     }
 
     @Test
