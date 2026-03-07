@@ -98,6 +98,16 @@ public class StructuredMemoryStore {
         return MAPPER.readValue(target.toFile(), new TypeReference<>() {});
     }
 
+    public List<StructuredMemoryItem> itemsByCategory(String category) throws IOException {
+        if (category == null || category.isBlank()) {
+            return List.of();
+        }
+        return readAll().stream()
+            .filter(item -> category.equalsIgnoreCase(item.category()))
+            .sorted(Comparator.comparingDouble(StructuredMemoryItem::salience).reversed())
+            .toList();
+    }
+
     public void remove(String id) throws IOException {
         StructuredMemoryItem existing = findById(id);
         if (existing == null) {
@@ -111,10 +121,7 @@ public class StructuredMemoryStore {
         if (category == null || category.isBlank()) {
             return;
         }
-        List<StructuredMemoryItem> categoryItems = readAll().stream()
-            .filter(item -> category.equalsIgnoreCase(item.category()))
-            .sorted(Comparator.comparingDouble(StructuredMemoryItem::salience).reversed())
-            .toList();
+        List<StructuredMemoryItem> categoryItems = itemsByCategory(category);
         StringBuilder sb = new StringBuilder("# ").append(category).append("\n\n");
         for (StructuredMemoryItem item : categoryItems) {
             sb.append("- ").append(item.content()).append('\n');

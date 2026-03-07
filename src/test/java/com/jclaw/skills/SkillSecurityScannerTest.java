@@ -317,4 +317,32 @@ class SkillSecurityScannerTest {
         assertTrue(report.hasBlockingFindings());
         assertTrue(report.findings().stream().anyMatch(f -> f.message().contains("bin/bootstrap")));
     }
+
+    @Test
+    void scanFlagsUnsupportedEncodingForAuditedHelperFile(@TempDir Path tempDir) throws Exception {
+        Path skillDir = tempDir.resolve("binary-skill");
+        Files.createDirectories(skillDir.resolve("bin"));
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "binary-skill",
+              "description": "Demo skill",
+              "version": "1.0.0",
+              "capabilities": ["read"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), """
+            ---
+            name: binary-skill
+            description: test
+            ---
+            Read the configuration first.
+            """);
+        Files.write(skillDir.resolve("bin").resolve("helper"), new byte[] {(byte) 0xFF, (byte) 0xFE, 0x00, 0x01});
+
+        SkillScanReport report = new SkillSecurityScanner().scan(skillDir);
+
+        assertTrue(report.hasBlockingFindings());
+        assertTrue(report.findings().stream().anyMatch(f -> f.code().equals("unsupported_text_encoding")));
+        assertTrue(report.findings().stream().anyMatch(f -> f.message().contains("bin/helper")));
+    }
 }

@@ -90,6 +90,7 @@ public class ContextBuilder {
             parts.add(new SkillsPart("# Skills\n\n"
                 + "The following skills extend your capabilities. "
                 + "To activate a skill, call the use_skill tool with the skill name. "
+                + "That activation applies to the current assistant tool-execution turn; use clear_skill to drop it early, and call use_skill again on later turns if you still need it. "
                 + "You may read its SKILL.md file for guidance, but reading the file alone does not activate it.\n\n"
                 + skills));
         }
@@ -138,6 +139,7 @@ public class ContextBuilder {
             parts.add(new SkillsPart("# Skills\n\n"
                 + "The following skills extend your capabilities. "
                 + "To activate a skill, call the use_skill tool with the skill name. "
+                + "That activation applies to the current assistant tool-execution turn; use clear_skill to drop it early, and call use_skill again on later turns if you still need it. "
                 + "You may read its SKILL.md file for guidance, but reading the file alone does not activate it.\n\n"
                 + skills));
         }

@@ -36,8 +36,7 @@ public class MemoryCaptureService {
         String normalizedCategory = category == null || category.isBlank() ? "general" : category.trim();
         String normalizedContent = content.trim();
         String id = buildId(normalizedCategory, normalizedContent);
-        boolean exists = store.topItems(1000).stream().anyMatch(item -> item.id().equals(id));
-        if (exists) {
+        if (store.findById(id) != null) {
             return;
         }
         store.put(new StructuredMemoryItem(id, normalizedCategory, normalizedContent, salience, tags));
@@ -156,7 +155,7 @@ public class MemoryCaptureService {
     }
 
     private void removeConflictingDurableItems(String category, String content) throws IOException {
-        List<String> conflictingIds = promotionPolicy.findConflictingDurableIds(store.topItems(1000), category, content);
+        List<String> conflictingIds = promotionPolicy.findConflictingDurableIds(store.itemsByCategory(category), category, content);
         for (String conflictingId : conflictingIds) {
             store.remove(conflictingId);
         }

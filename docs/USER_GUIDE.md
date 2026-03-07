@@ -83,16 +83,18 @@ Media handling: `MediaDownloader` enforces `MediaContract.MAX_MEDIA_FILE_BYTES` 
   - `WS /ws` → send `{"type":"message","message":"hi","session":"ws:my-session"}` (auth required when enabled)
 
 ## 7) Tools & Safety
-- Available tools (depending on runtime context): `read_file`, `write_file`, `append_file`, `edit_file`, `list_dir`, `exec`, `web_search`, `web_fetch`, `transcribe_audio`, `message`, `cron`, `spawn`, `subagent`, `use_skill`.
+- Available tools (depending on runtime context): `read_file`, `write_file`, `append_file`, `edit_file`, `list_dir`, `exec`, `web_search`, `web_fetch`, `transcribe_audio`, `message`, `cron`, `spawn`, `subagent`, `use_skill`, `clear_skill`.
 - Workspace guard: file/media tools validate paths stay inside workspace when `restrict_to_workspace=true` (default).
-- Exec tool: allowlist commands only; 60s timeout; output capped; rejects traversal/absolute paths and dangerous flags. Cron tool reuses the same guardrails.
-- `use_skill` activates an installed skill explicitly and exposes its declared runtime capabilities to the next non-skill tool call.
-- External action policy is loaded before runtime tool execution. In this slice it is bootstrapped and loaded only; deny/dry-run enforcement follows in the next recovery task.
+- Exec tool: policy-enforced command execution; 60s timeout; rejects traversal/absolute paths and dangerous command forms. Cron tool reuses the same guardrails.
+- `use_skill` activates an installed skill explicitly for the current assistant tool-execution turn.
+- `clear_skill` clears the active skill scope before later tool calls in the same turn.
+- Later assistant turns must call `use_skill` again if they still need that skill's declared capabilities.
+- External action policy is loaded and enforced before runtime tool execution, including deny and dry-run outcomes.
 - Web tools: `web_fetch` blocks private/loopback/LAN targets, allows 5 redirects, 2 MB cap, 60s timeouts (60/60/60). `web_search` prefers Brave when enabled with key, otherwise DuckDuckGo; result cap ≤10.
 - Transcription: multipart to Groq Whisper with 30/60/120s timeouts; media size checked.
 - Tool audit: enable via `audit.enabled=true`, path `audit.path` (JSONL with redaction).
 - `skills audit` supports `--json` and treats blocking findings as command failure.
-- `audit verify` treats tampered or broken audit chains as security failure.`r`n- `skills audit` supports `--json` and treats blocking findings as command failure.
+- `audit verify` treats tampered or broken audit chains as security failure.
 
 ## 8) Scheduling: Cron & Heartbeat
 - Command: `java -jar target/JClaw-0.0.1.jar cron ...`
@@ -128,6 +130,7 @@ Media handling: `MediaDownloader` enforces `MediaContract.MAX_MEDIA_FILE_BYTES` 
 - Auth: `auth status`; login OpenAI OAuth `auth login --provider openai` (or `--device-code`); token login `auth login --provider anthropic --token <key> --method token`.
 - Skills: `skills list`, `skills install ...`, `skills remove ...`, `skills search`.
 - Runtime skill activation is explicit: the agent must call `use_skill`; reading `SKILL.md` alone does not activate a skill.
+- `clear_skill` is available when the agent needs to leave skill-constrained execution within the same turn.
 - Shutdown: gateway/cron/heartbeat register hooks; process exit is coordinated and idempotent.
 
 ## CLI Exit Codes

@@ -74,6 +74,25 @@ class ActionPolicyEngineTest {
     }
 
     @Test
+    void requestBudgetCanBeResetForNewRequest() {
+        ActionPolicy policy = new ActionPolicy(
+            null,
+            new ActionPolicy.ShellPolicy(java.util.List.of("echo"), java.util.List.of()),
+            new ActionPolicy.BudgetPolicy(1, Map.of("shell_exec", 1), "deny"),
+            null,
+            null
+        );
+        ActionPolicyEngine engine = new ActionPolicyEngine(policy);
+
+        assertEquals(ActionDecision.ALLOW, engine.evaluate("exec", Map.of("command", "echo one"), "session-a").decision());
+        assertEquals(ActionDecision.DENY, engine.evaluate("exec", Map.of("command", "echo two"), "session-a").decision());
+
+        engine.resetBudgetsForSession("session-a");
+
+        assertEquals(ActionDecision.ALLOW, engine.evaluate("exec", Map.of("command", "echo three"), "session-a").decision());
+    }
+
+    @Test
     void unwrapsCmdWrapperBeforeApplyingShellPolicy() {
         ActionPolicy policy = new ActionPolicy(
             null,

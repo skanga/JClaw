@@ -184,6 +184,78 @@ class MainTest {
     }
 
     @Test
+    void skillsUnknownSubcommandReturnsValidationExitCode(@TempDir Path tempDir) throws Exception {
+        Path workspace = tempDir.resolve("workspace");
+        Files.createDirectories(workspace);
+        Path configPath = tempDir.resolve(".jclaw").resolve("config.json");
+        Files.createDirectories(configPath.getParent());
+        Config defaults = ConfigLoader.createDefault();
+        Config.AgentDefaults agentDefaults = defaults.agents().defaults();
+        ConfigLoader.save(configPath, defaults.withAgents(new Config.AgentsConfig(
+            new Config.AgentDefaults(
+                workspace.toString(),
+                agentDefaults.restrictToWorkspace(),
+                agentDefaults.provider(),
+                agentDefaults.model(),
+                agentDefaults.maxTokens(),
+                agentDefaults.temperature(),
+                agentDefaults.maxToolIterations()
+            )
+        )));
+
+        String previousHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
+        int code;
+        try {
+            code = Main.run(new String[]{"skills", "bogus"});
+        } finally {
+            if (previousHome == null) {
+                System.clearProperty("user.home");
+            } else {
+                System.setProperty("user.home", previousHome);
+            }
+        }
+
+        assertEquals(2, code);
+    }
+
+    @Test
+    void skillsInstallWithoutRepoReturnsValidationExitCode(@TempDir Path tempDir) throws Exception {
+        Path workspace = tempDir.resolve("workspace");
+        Files.createDirectories(workspace);
+        Path configPath = tempDir.resolve(".jclaw").resolve("config.json");
+        Files.createDirectories(configPath.getParent());
+        Config defaults = ConfigLoader.createDefault();
+        Config.AgentDefaults agentDefaults = defaults.agents().defaults();
+        ConfigLoader.save(configPath, defaults.withAgents(new Config.AgentsConfig(
+            new Config.AgentDefaults(
+                workspace.toString(),
+                agentDefaults.restrictToWorkspace(),
+                agentDefaults.provider(),
+                agentDefaults.model(),
+                agentDefaults.maxTokens(),
+                agentDefaults.temperature(),
+                agentDefaults.maxToolIterations()
+            )
+        )));
+
+        String previousHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
+        int code;
+        try {
+            code = Main.run(new String[]{"skills", "install"});
+        } finally {
+            if (previousHome == null) {
+                System.clearProperty("user.home");
+            } else {
+                System.setProperty("user.home", previousHome);
+            }
+        }
+
+        assertEquals(2, code);
+    }
+
+    @Test
     void authHelpIncludesDeviceCodeOption() {
         String output = captureOutput(() -> Main.main(new String[]{"auth", "--help"}));
         assertTrue(output.contains("--device-code"));
@@ -491,8 +563,7 @@ class MainTest {
         String output = runWithIsolatedHome(tempDir, null, () ->
             captureOutputChecked(() -> Main.main(new String[]{"skills", "unknown"}))
         );
-        assertTrue(output.contains("Unknown skills command: unknown"));
-        assertTrue(output.contains("skills list"));
+        assertTrue(output.contains("Command failed: Unknown skills command: unknown"));
     }
 
     @Test
@@ -503,7 +574,7 @@ class MainTest {
         String output = runWithIsolatedHome(tempDir, null, () ->
             captureOutputChecked(() -> Main.main(new String[]{"skills", "install"}))
         );
-        assertTrue(output.contains("Usage: jclaw skills install <github-repo>"));
+        assertTrue(output.contains("Command failed: Usage: jclaw skills install <github-repo>"));
     }
 
     @Test

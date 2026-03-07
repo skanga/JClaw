@@ -3,6 +3,9 @@ package com.jclaw.skills;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -97,12 +100,32 @@ public class SkillSecurityScanner {
                 if (!auditPolicy.shouldConsider(relative)) {
                     continue;
                 }
-                String content = Files.readString(file);
+                String content = readTextContent(file);
+                if (content == null) {
+                    addFinding(findings, new SkillScanFinding(
+                        "high",
+                        "unsupported_text_encoding",
+                        relative.toString().replace('\\', '/') + ": file is not valid UTF-8 and could not be audited"
+                    ));
+                    continue;
+                }
                 if (!auditPolicy.shouldAudit(relative, content)) {
                     continue;
                 }
                 addFindings(findings, qualify(relative, riskClassifier.classify(relative.toString().replace('\\', '/'), content, manifest)));
             }
+        }
+    }
+
+    private String readTextContent(Path file) throws IOException {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(Files.readAllBytes(file)))
+                .toString();
+        } catch (CharacterCodingException e) {
+            return null;
         }
     }
 

@@ -74,6 +74,12 @@ public class ToolRegistry {
         return tools.values();
     }
 
+    public void resetPolicyBudget(String sessionKey) {
+        if (policyEngine != null) {
+            policyEngine.resetBudgetsForSession(sessionKey);
+        }
+    }
+
     public int count() {
         return tools.size();
     }

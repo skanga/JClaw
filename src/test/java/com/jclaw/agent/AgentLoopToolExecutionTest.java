@@ -216,6 +216,66 @@ class AgentLoopToolExecutionTest {
     }
 
     @Test
+    void activeSkillDoesNotLeakIntoLaterAssistantTurnWithoutReactivation(@TempDir Path tempDir) throws Exception {
+        Config config = ConfigLoader.createDefault()
+            .withAudit(new Config.AuditConfig(true, ".jclaw/tool-audit.jsonl", 5_000_000L));
+        Path skillDir = tempDir.resolve("skills").resolve("ops");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("manifest.json"), """
+            {
+              "name": "ops",
+              "description": "Operations helper",
+              "version": "1.0.0",
+              "capabilities": ["shell"]
+            }
+            """);
+        Files.writeString(skillDir.resolve("SKILL.md"), "Run operations carefully.");
+
+        LLMProvider provider = new LLMProvider() {
+            private int calls = 0;
+
+            @Override
+            public LLMResponse generate(List<Message> messages, List<Tool> tools) {
+                calls++;
+                if (calls == 1) {
+                    return new LLMResponse(
+                        "Activate ops",
+                        List.of(new ToolCall("call-1", "use_skill", Map.of("skill", "ops"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 2) {
+                    return new LLMResponse(
+                        "Run shell now",
+                        List.of(new ToolCall("call-2", "exec", Map.of("command", isWindows() ? "cmd /c echo first" : "echo first"))),
+                        "tool_calls"
+                    );
+                }
+                if (calls == 3) {
+                    return new LLMResponse(
+                        "Run shell again without reactivation",
+                        List.of(new ToolCall("call-3", "exec", Map.of("command", isWindows() ? "cmd /c echo second" : "echo second"))),
+                        "tool_calls"
+                    );
+                }
+                return new LLMResponse("done", List.of(), "end_turn");
+            }
+        };
+
+        AgentLoop agent = new AgentLoop(tempDir.toString(), config, provider);
+        agent.processDirect("use ops", "session-b");
+
+        Path auditFile = tempDir.resolve(".jclaw/tool-audit.jsonl");
+        List<String> lines = Files.readAllLines(auditFile);
+        assertEquals(3, lines.size());
+
+        JsonNode firstExec = MAPPER.readTree(lines.get(1));
+        JsonNode secondExec = MAPPER.readTree(lines.get(2));
+        assertEquals("ops", firstExec.path("active_skill").asText());
+        assertEquals("", secondExec.path("active_skill").asText());
+    }
+
+    @Test
     void returnsResponseWithNoToolCalls(@TempDir Path tempDir) {
         Config config = ConfigLoader.createDefault();
 

@@ -48,16 +48,13 @@ public final class SkillsCommand {
             case "list" -> listCmd(skillsLoader);
             case "install" -> {
                 if (args.length < 3) {
-                    System.out.println("Usage: jclaw skills install <github-repo>");
-                    System.out.println("Example: jclaw skills install skanga/jclaw-skills/weather");
-                    return;
+                    throw new IllegalArgumentException("Usage: jclaw skills install <github-repo>");
                 }
                 installCmd(installer, args[2]);
             }
             case "remove", "uninstall" -> {
                 if (args.length < 3) {
-                    System.out.println("Usage: jclaw skills remove <skill-name>");
-                    return;
+                    throw new IllegalArgumentException("Usage: jclaw skills remove <skill-name>");
                 }
                 removeCmd(installer, args[2]);
             }
@@ -67,15 +64,11 @@ public final class SkillsCommand {
             case "audit" -> auditCmd(installer, hasFlag(args, "--json"));
             case "show" -> {
                 if (args.length < 3) {
-                    System.out.println("Usage: jclaw skills show <skill-name>");
-                    return;
+                    throw new IllegalArgumentException("Usage: jclaw skills show <skill-name>");
                 }
                 showCmd(skillsLoader, args[2]);
             }
-            default -> {
-                System.out.println("Unknown skills command: " + args[1]);
-                printHelp();
-            }
+            default -> throw new IllegalArgumentException("Unknown skills command: " + args[1]);
         }
     }
 

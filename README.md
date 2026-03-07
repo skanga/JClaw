@@ -329,7 +329,9 @@ Runtime skill usage:
 
 - Installed skills are not activated by reading `SKILL.md` alone.
 - To use a skill during an agent run, the model must call `use_skill` with the skill name.
-- After activation, the next non-skill tool call is checked against that skill's declared capabilities.
+- Activation applies to the current assistant tool-execution turn.
+- Use `clear_skill` to drop the active skill early.
+- Later assistant turns must call `use_skill` again if they still need that skill's declared capabilities.
 - Both remote installs and builtin installs are gated by manifest validation and the skill security scan.
 
 ### `audit`
@@ -820,7 +822,9 @@ The active toolset depends on runtime context, but generally includes:
 - `subagent` runs a delegated task in isolated registry context.
 - `cron` lets the model create/manage scheduled jobs from conversations when available.
 - `message` lets the model route outbound messages to a channel/chat target.
-- `exec` is synchronous and intentionally constrained by provider/channel configuration.`r`n- `use_skill` explicitly activates an installed skill for the next non-skill tool call.
+- `exec` is synchronous and constrained by runtime policy and command safety checks.
+- `use_skill` explicitly activates an installed skill for the current assistant tool-execution turn.
+- `clear_skill` explicitly clears the active skill scope before later tool calls in the same turn.
 
 ---
 

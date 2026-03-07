@@ -113,4 +113,43 @@ class MemoryCaptureServiceTest {
         assertTrue(store.topItems(10).getFirst().content().contains("detailed responses"));
         assertFalse(store.topItems(10).getFirst().content().contains("concise responses"));
     }
+
+    @Test
+    void captureDedupesExistingDurableItemOutsideTopItemsWindow(@TempDir java.nio.file.Path tempDir) throws Exception {
+        StructuredMemoryStore store = new StructuredMemoryStore(tempDir.toString());
+        MemoryCaptureService captureService = new MemoryCaptureService(store);
+
+        captureService.capture("project", "Remember to rotate gateway token", 0.01, List.of("security"));
+        for (int i = 0; i < 1005; i++) {
+            captureService.capture("project", "Filler item " + i, 1.0 + i, List.of("filler"));
+        }
+
+        captureService.capture("project", "Remember to rotate gateway token", 0.8, List.of("security"));
+
+        long matches = store.itemsByCategory("project").stream()
+            .filter(item -> item.content().equals("Remember to rotate gateway token"))
+            .count();
+        assertEquals(1, matches);
+    }
+
+    @Test
+    void contradictionReplacementFindsOlderDurableItemOutsideTopItemsWindow(@TempDir java.nio.file.Path tempDir) throws Exception {
+        StructuredMemoryStore store = new StructuredMemoryStore(tempDir.toString());
+        MemoryCaptureService captureService = new MemoryCaptureService(store);
+
+        captureService.capture("preferences", "Remember that I prefer concise responses.", 0.01, List.of("preference"));
+        for (int i = 0; i < 1005; i++) {
+            captureService.capture("project", "Filler item " + i, 1.0 + i, List.of("filler"));
+        }
+
+        captureService.captureFromConversation(
+            "Remember that I prefer detailed responses.",
+            "Updated.",
+            "session-b"
+        );
+
+        List<StructuredMemoryItem> preferences = store.itemsByCategory("preferences");
+        assertEquals(1, preferences.size());
+        assertTrue(preferences.getFirst().content().contains("detailed responses"));
+    }
 }

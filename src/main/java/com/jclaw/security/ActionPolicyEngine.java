@@ -63,6 +63,13 @@ public class ActionPolicyEngine {
         return new Evaluation(ActionDecision.ALLOW, "tool allowed");
     }
 
+    public void resetBudgetsForSession(String sessionKey) {
+        String effectiveSession = sessionKey == null || sessionKey.isBlank() ? "unknown" : sessionKey;
+        sessionCounts.remove(effectiveSession);
+        String prefix = effectiveSession + "|";
+        actionTypeCounts.keySet().removeIf(key -> key.startsWith(prefix));
+    }
+
     private Evaluation checkBudget(ActionType actionType, String sessionKey) {
         int sessionCount = sessionCounts.computeIfAbsent(sessionKey, ignored -> new AtomicInteger()).incrementAndGet();
         if (sessionCount > policy.budget().maxActionsPerSession()) {

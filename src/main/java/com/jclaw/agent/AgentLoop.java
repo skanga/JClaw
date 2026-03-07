@@ -355,11 +355,15 @@ public class AgentLoop {
         String finalContent = "";
         int iteration = 0;
         ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
+        toolRegistry.resetPolicyBudget(sessionKey);
 
         while (iteration < maxIterations) {
             requestContext.throwIfCancelled();
             iteration++;
             log.debug("LLM iteration {}/{}", iteration, maxIterations);
+            if (activeSkillScope != null && activeSkillScope.consumed()) {
+                activeSkillScope = null;
+            }
 
             // Conversation alternates between assistant turns and tool-result turns:
             // if tool calls are returned, each one must be executed and fed back before the next LLM step.
@@ -439,6 +443,10 @@ public class AgentLoop {
                         activeSkillScope = activatedFromUseSkill;
                     } else if (clearedSkillFromResult(toolCall.name(), result)) {
                         activeSkillScope = null;
+                    } else if (activeSkillScope != null
+                        && !"use_skill".equals(toolCall.name())
+                        && !"clear_skill".equals(toolCall.name())) {
+                        activeSkillScope = activeSkillScope.consume();
                     }
                 } catch (Exception e) {
                     log.error("Tool execution failed: {}", toolCall.name(), e);
