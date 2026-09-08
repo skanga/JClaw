@@ -68,6 +68,11 @@ public class SkillsLoader {
     }
 
     public Optional<LoadedSkill> findSkill(String name) {
+        try {
+            SkillPaths.validateName(name);
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
         // Priority: workspace > global > builtin
         LoadedSkill skill = tryLoadSkill(workspaceSkills, "workspace", name);
         if (skill != null) {
@@ -89,6 +94,31 @@ public class SkillsLoader {
         }
 
         return Optional.empty();
+    }
+
+    public List<Path> skillRoots() {
+        List<Path> roots = new ArrayList<>();
+        roots.add(Path.of(workspaceSkills));
+        if (globalSkills != null) roots.add(Path.of(globalSkills));
+        if (builtinSkills != null) roots.add(Path.of(builtinSkills));
+        return List.copyOf(roots);
+    }
+
+    /** Resolve inputs without reading content; the registry authorizes before loading. */
+    public List<Path> skillFiles(String name) throws IOException {
+        SkillPaths.validateName(name);
+        for (Path root : skillRoots()) {
+            Path directory = SkillPaths.resolve(root, name);
+            if (!Files.isDirectory(directory)) continue;
+            Path skill = SkillPaths.file(directory, "SKILL.md");
+            if (!Files.isRegularFile(skill)) continue;
+            List<Path> files = new ArrayList<>();
+            files.add(skill);
+            Path manifest = SkillPaths.file(directory, "manifest.json");
+            if (Files.exists(manifest)) files.add(manifest);
+            return List.copyOf(files);
+        }
+        return List.of();
     }
 
     /**
@@ -143,8 +173,9 @@ public class SkillsLoader {
                     Path skillFile = skillDir.resolve("SKILL.md");
                     if (Files.exists(skillFile)) {
                         try {
-                            String content = Files.readString(skillFile);
-                            SkillMetadata metadata = resolveMetadata(skillDir, content, skillName);
+                            Path safeDirectory = SkillPaths.resolve(dir, skillName);
+                            String content = Files.readString(SkillPaths.file(safeDirectory, "SKILL.md"));
+                            SkillMetadata metadata = resolveMetadata(safeDirectory, content, skillName);
 
                             skills.add(new SkillInfo(
                                 skillName,
@@ -155,7 +186,7 @@ public class SkillsLoader {
                             ));
 
                             seenNames.add(skillName);
-                        } catch (IOException e) {
+                        } catch (IOException | IllegalArgumentException e) {
                             log.warn("Failed to read skill {}", skillName, e);
                         }
                     }
@@ -169,12 +200,11 @@ public class SkillsLoader {
      * Try to load skill from a specific directory
      */
     private LoadedSkill tryLoadSkill(String directory, String source, String name) {
-        Path skillFile = Path.of(directory, name, "SKILL.md");
-        if (!Files.exists(skillFile)) {
-            return null;
-        }
-
         try {
+            Path skillDirectory = SkillPaths.resolve(Path.of(directory), name);
+            if (!Files.isDirectory(skillDirectory)) return null;
+            Path skillFile = SkillPaths.file(skillDirectory, "SKILL.md");
+            if (!Files.exists(skillFile)) return null;
             String content = Files.readString(skillFile);
             SkillMetadata metadata = resolveMetadata(skillFile.getParent(), content, name);
             return new LoadedSkill(
@@ -185,7 +215,7 @@ public class SkillsLoader {
                 metadata.capabilities(),
                 stripFrontmatter(content)
             );
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             log.warn("Failed to load skill {}", name, e);
             return null;
         }

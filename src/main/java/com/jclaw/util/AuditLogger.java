@@ -145,7 +145,14 @@ public class AuditLogger {
                 sanitizedArguments
             );
             String line = MAPPER.writeValueAsString(record) + System.lineSeparator();
-            rotateIfNeeded(line.length());
+            if (rotateIfNeeded(line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)) {
+                // Each retained segment has an independently verifiable chain origin.
+                previousHash = "";
+                hash = computeHash(entryId, previousHash, effectiveEventType, effectiveActiveSkill, sessionKey, tool, callId, durationMs, success, error, timestamp, sanitizedArguments);
+                record = new AuditRecord(entryId, previousHash, hash, effectiveEventType, effectiveActiveSkill,
+                    sessionKey, tool, callId, durationMs, success, error, timestamp, sanitizedArguments);
+                line = MAPPER.writeValueAsString(record) + System.lineSeparator();
+            }
             Files.writeString(
                 path,
                 line,
@@ -171,9 +178,9 @@ public class AuditLogger {
         return last.hash();
     }
 
-    private void rotateIfNeeded(long incomingLength) throws IOException {
+    private boolean rotateIfNeeded(long incomingLength) throws IOException {
         if (maxBytes <= 0) {
-            return;
+            return false;
         }
         long currentSize = Files.exists(path) ? Files.size(path) : 0L;
         if (currentSize > 0 && currentSize + incomingLength > maxBytes) {
@@ -181,10 +188,12 @@ public class AuditLogger {
             try {
                 Files.deleteIfExists(backup);
                 Files.move(path, backup, StandardCopyOption.REPLACE_EXISTING);
+                return true;
             } catch (IOException e) {
                 log.warn("Failed to rotate audit log {}", path, e);
             }
         }
+        return false;
     }
 
     private Map<String, Object> sanitizeArguments(Map<String, Object> arguments) {

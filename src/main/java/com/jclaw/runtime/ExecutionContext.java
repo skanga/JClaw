@@ -18,6 +18,9 @@ public final class ExecutionContext {
     private final AtomicReference<String> cancelReason;
     private final long deadlineNanoTime;
     private final boolean hasDeadline;
+    private final com.jclaw.security.ActionBudget actionBudget;
+    private final java.util.Set<String> capabilities;
+    private final String activeSkill;
 
     private ExecutionContext(ExecutionContext parent, Long deadlineNanoTime, boolean createCancellationState) {
         this.parent = parent;
@@ -25,7 +28,45 @@ public final class ExecutionContext {
         this.hasDeadline = deadlineNanoTime != null;
         this.cancelled = createCancellationState ? new AtomicBoolean(false) : null;
         this.cancelReason = createCancellationState ? new AtomicReference<>("") : null;
+        this.actionBudget = parent == null ? null : parent.actionBudget;
+        this.capabilities = parent == null ? null : parent.capabilities;
+        this.activeSkill = parent == null ? null : parent.activeSkill;
     }
+
+    private ExecutionContext(ExecutionContext parent, com.jclaw.security.ActionBudget budget,
+                             java.util.Set<String> capabilities, String skill) {
+        this.parent = parent;
+        this.cancelled = null;
+        this.cancelReason = null;
+        this.deadlineNanoTime = 0;
+        this.hasDeadline = false;
+        this.actionBudget = budget;
+        this.capabilities = capabilities == null ? null : java.util.Set.copyOf(capabilities);
+        this.activeSkill = skill;
+    }
+
+    /** Start a new root request while preserving the caller's cancellation/deadline. */
+    public ExecutionContext request() {
+        return new ExecutionContext(this, new com.jclaw.security.ActionBudget(), capabilities, activeSkill);
+    }
+
+    public ExecutionContext ensureRequest() {
+        return actionBudget == null ? request() : this;
+    }
+
+    /** Narrow a per-call scope; child tasks inherit this immutable ceiling. */
+    public ExecutionContext withCapabilities(java.util.Set<String> requested, String skill) {
+        java.util.Set<String> effective = requested;
+        if (capabilities != null) {
+            effective = new java.util.HashSet<>(capabilities);
+            if (requested != null) effective.retainAll(requested);
+        }
+        return new ExecutionContext(this, actionBudget, effective, skill == null ? activeSkill : skill);
+    }
+
+    public com.jclaw.security.ActionBudget actionBudget() { return actionBudget; }
+    public java.util.Set<String> capabilities() { return capabilities; }
+    public String activeSkill() { return activeSkill; }
 
     /**
      * Non-cancellable baseline context.

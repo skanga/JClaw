@@ -14,7 +14,8 @@
   - `listAvailableSkills()` – reads catalog JSON from `catalogUrl`.
   - `listBuiltinSkills()` / `installBuiltinSkills()` – enumerate/copy built-ins from configured directory after manifest validation and scan.
   - `uninstall(name)` – deletes skill folder recursively.
-- Input validation: blank repo/skill names are rejected; duplicate installs throw `IllegalArgumentException`.
+- Skill names must be single filename components; traversal, drive/UNC paths, alternate data streams, reserved device names, and linked skill directories are rejected. Duplicate installs throw `IllegalArgumentException`.
+- Skill lookup and removal validate canonical roots; neither accepts an arbitrary path as a skill name. `SKILL.md` and manifest paths cannot escape the selected skill directory.
 
 ## Security scan
 - Downloads are scanned before `SKILL.md` is written into the workspace.
@@ -33,6 +34,13 @@
 ## Trust & Security
 - Treat downloaded skills as code: validate sources, pin to known repositories when possible.
 - Catalog is unsigned; consider hosting behind authenticated endpoint if needed.
+
+## Runtime authorization
+- `use_skill` activates a skill for the assistant tool-execution turn; the main and delegated loops use identical activation/clear transitions.
+- Child tasks inherit the parent's capability ceiling. Local skill replacement or clearing cannot widen inherited privileges.
+- `transcribe_audio` requires `media`; command-bearing cron jobs require `shell` as well as `cron`.
+- Explicitly configured global/builtin roots are additional read roots for skill loading only; filesystem denies still apply.
+- See [upgrade and security semantics](HARDENING_UPGRADE.md).
 
 ## Operational Tips
 - Clean installs: ensure `<workspace>/skills` writable.

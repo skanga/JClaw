@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,7 +125,7 @@ public class AgentLoop {
         AuditLogger auditLogger
     ) {
         boolean restrict = restrictToWorkspace;
-        ToolRegistry registry = new ToolRegistry(auditLogger, new ActionPolicyEngine(actionPolicy));
+        ToolRegistry registry = new ToolRegistry(auditLogger, new ActionPolicyEngine(actionPolicy, Path.of(workspace)));
 
         // Filesystem tools
         registry.register(new ReadFileTool(workspace, restrict));
@@ -233,7 +232,7 @@ public class AgentLoop {
     }
 
     public String processDirect(String userMessage, String sessionKey, ExecutionContext context) {
-        ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
+        ExecutionContext requestContext = (context == null ? ExecutionContext.none() : context).request();
 
         updateToolContexts(sessionKey);
 
@@ -298,7 +297,7 @@ public class AgentLoop {
     }
 
     public String processHeartbeat(String userMessage, String channel, String chatId, ExecutionContext context) {
-        ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
+        ExecutionContext requestContext = (context == null ? ExecutionContext.none() : context).request();
 
         String effectiveChannel = (channel == null || channel.isBlank()) ? "cli" : channel;
         String effectiveChatId = (chatId == null || chatId.isBlank()) ? "direct" : chatId;
@@ -354,8 +353,7 @@ public class AgentLoop {
         ActiveSkillScope activeSkillScope = null;
         String finalContent = "";
         int iteration = 0;
-        ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
-        toolRegistry.resetPolicyBudget(sessionKey);
+        ExecutionContext requestContext = (context == null ? ExecutionContext.none() : context).ensureRequest();
 
         while (iteration < maxIterations) {
             requestContext.throwIfCancelled();
@@ -412,7 +410,7 @@ public class AgentLoop {
                 requestContext.throwIfCancelled();
                 log.info("Executing tool: {}({})",
                     toolCall.name(),
-                    truncate(toolCall.arguments().toString(), 100));
+                    truncate(String.valueOf(toolCall.arguments()), 100));
 
                 // Execute the tool
                 Tool tool = toolRegistry.getTool(toolCall.name());
@@ -438,16 +436,7 @@ public class AgentLoop {
                         activeSkillName,
                         requestContext
                     );
-                    ActiveSkillScope activatedFromUseSkill = activateSkillFromUseSkill(toolCall.name(), result);
-                    if (activatedFromUseSkill != null) {
-                        activeSkillScope = activatedFromUseSkill;
-                    } else if (clearedSkillFromResult(toolCall.name(), result)) {
-                        activeSkillScope = null;
-                    } else if (activeSkillScope != null
-                        && !"use_skill".equals(toolCall.name())
-                        && !"clear_skill".equals(toolCall.name())) {
-                        activeSkillScope = activeSkillScope.consume();
-                    }
+                    activeSkillScope = ActiveSkillScope.afterTool(activeSkillScope, toolCall.name(), result);
                 } catch (Exception e) {
                     log.error("Tool execution failed: {}", toolCall.name(), e);
                     result = ToolResult.error("Tool execution failed: " + e.getMessage(), e);
@@ -558,6 +547,15 @@ public class AgentLoop {
         }
 
         installAsyncCallbacks();
+    }
+
+    /** Scheduled executions use the same registry, policy, and audit path as interactive tools. */
+    public ToolResult executeScheduledCommand(com.jclaw.cron.CronJob job) {
+        var payload = job.payload();
+        ExecutionContext request = ExecutionContext.withTimeout(Duration.ofSeconds(60)).request()
+            .withCapabilities(payload.capabilities(), payload.activeSkill());
+        return toolRegistry.executeWithContext("exec", Map.of("command", payload.command()),
+            payload.channel(), payload.to(), "cron:" + job.id(), java.util.UUID.randomUUID().toString(), request);
     }
 
     public void registerCronTool(CronService cronService) {
@@ -681,14 +679,18 @@ public class AgentLoop {
     }
 
     private void summarizeSession(String sessionKey) {
-        List<Message> history = sessionManager.getMessages(sessionKey);
-        String existingSummary = sessionManager.getSummary(sessionKey);
+        SessionManager.SummarySnapshot snapshot = sessionManager.summarySnapshot(sessionKey);
+        List<Message> history = snapshot.history();
+        String existingSummary = snapshot.summary();
 
         if (history.size() <= SUMMARY_KEEP_LAST) {
             return;
         }
 
-        List<Message> toSummarize = history.subList(0, history.size() - SUMMARY_KEEP_LAST);
+        int covered = history.size() - SUMMARY_KEEP_LAST;
+        while (covered > 0 && "tool".equals(history.get(covered).role())) covered--;
+        if (covered == 0) return;
+        List<Message> toSummarize = history.subList(0, covered);
         int maxMessageTokens = Math.max(1, contextWindow / 2);
         boolean omitted = false;
         List<Message> validMessages = new ArrayList<>();
@@ -716,10 +718,10 @@ public class AgentLoop {
             List<Message> firstHalf = validMessages.subList(0, mid);
             List<Message> secondHalf = validMessages.subList(mid, validMessages.size());
 
-            String s1 = summarizeBatch(firstHalf, "");
+            String s1 = summarizeBatch(firstHalf, existingSummary);
             String s2 = summarizeBatch(secondHalf, "");
             if (s1.isBlank() || s2.isBlank()) {
-                finalSummary = (s1 + " " + s2).trim();
+                return;
             } else {
                 String mergePrompt = "Merge these two conversation summaries into one cohesive summary:\n\n1: "
                     + s1 + "\n\n2: " + s2;
@@ -740,10 +742,8 @@ public class AgentLoop {
             finalSummary += "\n[Note: Some oversized messages were omitted from this summary for efficiency.]";
         }
 
-        sessionManager.setSummary(sessionKey, finalSummary);
-        sessionManager.truncateHistory(sessionKey, SUMMARY_KEEP_LAST);
         try {
-            sessionManager.saveSession(sessionKey);
+            sessionManager.commitSummary(snapshot, covered, finalSummary);
         } catch (Exception e) {
             log.error("Failed to save summarized session {}", sessionKey, e);
         }
@@ -832,38 +832,4 @@ public class AgentLoop {
         }
     }
 
-    private ActiveSkillScope activateSkillFromUseSkill(String toolName, ToolResult result) {
-        if (!"use_skill".equals(toolName) || result == null || result.isError()) {
-            return null;
-        }
-        Object rawSkill = result.metadata().get("skill");
-        Object rawCapabilities = result.metadata().get("capabilities");
-        if (!(rawSkill instanceof String skillName) || skillName.isBlank()) {
-            return null;
-        }
-        if (!(rawCapabilities instanceof List<?> list)) {
-            return null;
-        }
-        LinkedHashSet<String> capabilities = new LinkedHashSet<>();
-        for (Object item : list) {
-            if (item != null) {
-                String value = String.valueOf(item).trim();
-                if (!value.isBlank()) {
-                    capabilities.add(value);
-                }
-            }
-        }
-        if (capabilities.isEmpty()) {
-            return null;
-        }
-        log.info("Activated runtime skill via use_skill for {}: {}", skillName, capabilities);
-        return new ActiveSkillScope(skillName, capabilities);
-    }
-
-    private boolean clearedSkillFromResult(String toolName, ToolResult result) {
-        if (!"clear_skill".equals(toolName) || result == null || result.isError()) {
-            return false;
-        }
-        return Boolean.TRUE.equals(result.metadata().get("cleared"));
-    }
 }

@@ -40,6 +40,14 @@ public interface Tool {
         return execute(args);
     }
 
+    /** Explicitly configured read roots, used only by root-validated skill loading. */
+    default java.util.List<java.nio.file.Path> additionalReadRoots() { return java.util.List.of(); }
+
+    /** Canonical local paths accessed by this invocation, checked before execution. */
+    default java.util.List<java.nio.file.Path> filesystemTargets(Map<String, Object> args) throws java.io.IOException {
+        return java.util.List.of();
+    }
+
     /**
      * Hook for optional resource cleanup when loop exits.
      */

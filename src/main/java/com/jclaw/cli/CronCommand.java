@@ -65,6 +65,11 @@ public final class CronCommand {
 
     // --- Shared cron job execution (used by GatewayCommand and AgentCommand) ---
 
+    public static String executeCronJob(AgentLoop agent, MessageBus bus, StateManager state, CronJob job) {
+        return executeCronJob(agent, bus, state, null, job);
+    }
+
+    /** Compatibility overload: the legacy executor is deliberately never invoked. */
     public static String executeCronJob(
             AgentLoop agent,
             MessageBus bus,
@@ -87,20 +92,15 @@ public final class CronCommand {
         }
 
         if (payload.command() != null && !payload.command().isBlank()) {
-            if (execTool == null) {
-                return "Error executing scheduled command '" + payload.command() + "': ExecTool is not configured";
-            }
+            if (agent == null) return "Error executing scheduled command: authorized runtime is not configured";
             String command = payload.command();
-            String validationError = execTool.validateCommand(command);
-            if (validationError != null) {
-                return "Error executing scheduled command '" + command + "': " + validationError;
-            }
-
-            // Command payload is executed through ExecTool directly (not via LLM).
-            ToolResult commandResult = execTool.execute(Map.of("command", command));
-            String message = !commandResult.isError()
-                ? "Scheduled command '" + command + "' executed:\n" + commandResult.forLLM()
-                : "Error executing scheduled command '" + command + "': " + commandResult.forLLM();
+            ToolResult commandResult = agent.executeScheduledCommand(job);
+            if (commandResult == null) return "Error executing scheduled command: runtime returned no result";
+            String message = commandResult.isError()
+                ? "Error executing scheduled command '" + command + "': " + commandResult.forLLM()
+                : Boolean.TRUE.equals(commandResult.metadata().get("dry_run"))
+                    ? commandResult.forLLM()
+                    : "Scheduled command '" + command + "' executed:\n" + commandResult.forLLM();
             if (bus != null) {
                 bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null, null));
             }
@@ -118,10 +118,17 @@ public final class CronCommand {
                 bus.publishOutboundOrThrow(new OutboundMessage(channel, to, message, null, null));
                 return message;
             }
-            return agent.processDirect(message, "cron:" + job.id());
+            return processScheduledMessage(agent, job, message);
         }
 
-        return agent.processDirect(message, "cron:" + job.id());
+        return processScheduledMessage(agent, job, message);
+    }
+
+    private static String processScheduledMessage(AgentLoop agent, CronJob job, String message) {
+        var payload = job.payload();
+        if (payload.capabilities() == null) return agent.processDirect(message, "cron:" + job.id());
+        return agent.processDirect(message, "cron:" + job.id(), com.jclaw.runtime.ExecutionContext.none()
+            .withCapabilities(payload.capabilities(), payload.activeSkill()));
     }
 
     public static String resolveCronPayload(CronJob job) {
@@ -250,9 +257,18 @@ public final class CronCommand {
         }
         if (command != null && !command.isBlank()) {
             String validationError = execTool.validateCommand(command);
-            if (validationError != null) {
-                throw new IllegalArgumentException(validationError);
-            }
+            if (validationError != null) throw new IllegalArgumentException(validationError);
+            try {
+                var engine = new com.jclaw.security.ActionPolicyEngine(
+                    new com.jclaw.security.ActionPolicyLoader().loadForWorkspace(Path.of(config.workspacePath())), Path.of(config.workspacePath()));
+                var admission = engine.evaluateWithBudget("exec", Map.of("command", command), null);
+                if (admission.decision() == com.jclaw.security.ActionDecision.DENY)
+                    throw new CliSecurityFailureException("Scheduled command denied: " + admission.reason());
+                if (admission.decision() == com.jclaw.security.ActionDecision.DRY_RUN) {
+                    System.out.println("Dry-run: job not scheduled (" + admission.reason() + ")");
+                    return;
+                }
+            } catch (java.io.IOException e) { throw new CliSecurityFailureException("Cannot authorize scheduled command", e); }
         }
         if (atSeconds == null && everySeconds == null && (cronExpr == null || cronExpr.isBlank())) {
             throw new IllegalArgumentException("cron add requires one of --at, --every, or --cron");

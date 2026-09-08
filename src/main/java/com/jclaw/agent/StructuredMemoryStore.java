@@ -38,7 +38,7 @@ public class StructuredMemoryStore {
         Files.createDirectories(itemsDir);
         Files.createDirectories(categoriesDir);
         Path target = itemsDir.resolve(item.id() + ".json");
-        MAPPER.writerWithDefaultPrettyPrinter().writeValue(target.toFile(), item);
+        MemoryFiles.writeJson(target, item);
         rewriteCategorySummary(item.category());
     }
 

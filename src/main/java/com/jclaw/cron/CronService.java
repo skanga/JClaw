@@ -124,6 +124,12 @@ public class CronService {
                           String channel, String to, Integer atSeconds,
                           Integer everySeconds, String cronExpr,
                           boolean deleteAfterRun) {
+        return addJob(name, message, command, deliver, channel, to, atSeconds, everySeconds, cronExpr, deleteAfterRun, null, null);
+    }
+
+    public CronJob addJob(String name, String message, String command, boolean deliver,
+                         String channel, String to, Integer atSeconds, Integer everySeconds, String cronExpr,
+                         boolean deleteAfterRun, java.util.Set<String> capabilities, String activeSkill) {
         ensureStoreLoaded();
         synchronized (lifecycleLock) {
             String id = UUID.randomUUID().toString();
@@ -167,7 +173,7 @@ public class CronService {
             );
             String payloadKind = (command != null && !command.isBlank()) ? "command" : "message";
             CronJob.CronPayload payload = new CronJob.CronPayload(
-                payloadKind, message, command, deliver, channel, to
+                payloadKind, message, command, deliver, channel, to, capabilities, activeSkill
             );
             boolean effectiveDeleteAfterRun = "at".equals(kind) && deleteAfterRun;
 

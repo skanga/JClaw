@@ -18,7 +18,6 @@ import com.jclaw.providers.LLMProvider;
 import com.jclaw.providers.ProviderFactory;
 import com.jclaw.runtime.ExecutionContext;
 import com.jclaw.state.StateManager;
-import com.jclaw.tools.ExecTool;
 import com.jclaw.tools.ToolResult;
 import com.jclaw.util.JsonMappers;
 import com.jclaw.util.TextUtils;
@@ -443,9 +442,8 @@ public final class GatewayCommand {
             Config config
     ) {
         Path storePath = Path.of(config.workspacePath(), "cron", "jobs.json");
-        ExecTool execTool = new ExecTool(config.workspacePath(), true);
         return new CronService(storePath.toString(), job ->
-            CronCommand.executeCronJob(agent, bus, state, execTool, job)
+            CronCommand.executeCronJob(agent, bus, state, job)
         );
     }
 

@@ -12,6 +12,8 @@ public class MemoryCaptureService {
     private final CandidateMemoryStore candidateStore;
     private final MemoryClassifier classifier;
     private final MemoryPromotionPolicy promotionPolicy;
+    private final java.time.Clock clock;
+    private final Object memoryLock;
 
     public MemoryCaptureService(StructuredMemoryStore store) {
         this(store, store.workspacePath(), new MemoryClassifier(), new MemoryPromotionPolicy(2));
@@ -23,6 +25,13 @@ public class MemoryCaptureService {
         MemoryClassifier classifier,
         MemoryPromotionPolicy promotionPolicy
     ) {
+        this(store, workspace, classifier, promotionPolicy, java.time.Clock.systemUTC());
+    }
+
+    MemoryCaptureService(StructuredMemoryStore store, String workspace, MemoryClassifier classifier,
+                         MemoryPromotionPolicy promotionPolicy, java.time.Clock clock) {
+        this.clock = java.util.Objects.requireNonNull(clock);
+        this.memoryLock = MemoryFiles.lock(Path.of(workspace));
         this.store = store;
         this.candidateStore = new CandidateMemoryStore(workspace);
         this.classifier = classifier;
@@ -30,14 +39,24 @@ public class MemoryCaptureService {
     }
 
     public void capture(String category, String content, double salience, List<String> tags) throws IOException {
+        synchronized (memoryLock) { captureLocked(category, content, salience, tags); }
+    }
+
+    private void captureLocked(String category, String content, double salience, List<String> tags) throws IOException {
         if (content == null || content.isBlank()) {
             return;
         }
         String normalizedCategory = category == null || category.isBlank() ? "general" : category.trim();
         String normalizedContent = content.trim();
         String id = buildId(normalizedCategory, normalizedContent);
-        if (store.findById(id) != null) {
+        StructuredMemoryItem stored = store.findById(id);
+        if (stored != null) {
+            if (!id.equals(buildId(stored.category(), stored.content()))) throw new IOException("Stored memory identity does not match its hash ID");
             return;
+        }
+        // Legacy IDs are lossy; retain them only after comparing complete identities.
+        for (StructuredMemoryItem existing : store.itemsByCategory(normalizedCategory)) {
+            if (id.equals(buildId(existing.category(), existing.content()))) return;
         }
         store.put(new StructuredMemoryItem(id, normalizedCategory, normalizedContent, salience, tags));
     }
@@ -47,7 +66,11 @@ public class MemoryCaptureService {
     }
 
     public boolean captureFromConversation(String userMessage, String assistantMessage, String sourceSession) throws IOException {
-        candidateStore.removeExpired(Instant.now());
+        synchronized (memoryLock) { return captureConversationLocked(userMessage, assistantMessage, sourceSession); }
+    }
+
+    private boolean captureConversationLocked(String userMessage, String assistantMessage, String sourceSession) throws IOException {
+        candidateStore.removeExpired(clock.instant());
         MemoryCaptureDecision decision = classifier.classify(userMessage, assistantMessage);
         if ("ignore".equals(decision.tier())) {
             return false;
@@ -69,11 +92,7 @@ public class MemoryCaptureService {
     }
 
     private String buildId(String category, String content) {
-        String normalized = (category + "-" + content)
-            .toLowerCase(Locale.ROOT)
-            .replaceAll("[^a-z0-9]+", "-")
-            .replaceAll("^-+|-+$", "");
-        return normalized.length() > 80 ? normalized.substring(0, 80) : normalized;
+        return MemoryIdentity.id(category, content);
     }
 
     private List<String> inferTags(String userMessage, String assistantMessage, MemoryCaptureDecision decision) {
@@ -104,7 +123,7 @@ public class MemoryCaptureService {
         List<String> tags,
         String sourceSession
     ) {
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         String createdAt = now.toString();
         return new CandidateMemoryItem(
             buildId(decision.category(), content),
@@ -128,14 +147,22 @@ public class MemoryCaptureService {
         List<String> tags,
         String sourceSession
     ) throws IOException {
-        CandidateMemoryItem existing = candidateStore.findById(buildId(decision.category(), content));
+        String identity = buildId(decision.category(), content);
+        CandidateMemoryItem existing = candidateStore.findById(identity);
+        if (existing != null && !identity.equals(buildId(existing.category(), existing.content())))
+            throw new IOException("Stored candidate identity does not match its hash ID");
+        if (existing == null) {
+            for (CandidateMemoryItem candidate : candidateStore.list(Integer.MAX_VALUE)) {
+                if (identity.equals(buildId(candidate.category(), candidate.content()))) { existing = candidate; break; }
+            }
+        }
         if (existing == null) {
             CandidateMemoryItem created = buildCandidate(decision, content, tags, sourceSession);
             candidateStore.put(created);
             return created;
         }
 
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         CandidateMemoryItem updated = new CandidateMemoryItem(
             existing.id(),
             existing.category(),

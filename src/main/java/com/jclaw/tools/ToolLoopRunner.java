@@ -61,11 +61,13 @@ final class ToolLoopRunner {
         List<Message> messages = new ArrayList<>(initialMessages);
         String finalContent = "";
         int iteration = 0;
-        ExecutionContext requestContext = context == null ? ExecutionContext.none() : context;
+        ExecutionContext requestContext = (context == null ? ExecutionContext.none() : context).ensureRequest();
+        com.jclaw.agent.ActiveSkillScope skillScope = null;
 
         while (iteration < maxIterations) {
             requestContext.throwIfCancelled();
             iteration++;
+            if (skillScope != null && skillScope.consumed()) skillScope = null;
             // Subagent loops reuse the same tool-call contract as the main agent loop:
             // keep iterating until the model produces a final answer with no tool calls.
             LLMProvider.LLMResponse response = provider.generate(
@@ -99,8 +101,11 @@ final class ToolLoopRunner {
                         chatId,
                         sessionKey,
                         toolCall.id(),
+                        skillScope == null || "use_skill".equals(toolCall.name()) ? null : skillScope.capabilities(),
+                        skillScope == null || "use_skill".equals(toolCall.name()) ? null : skillScope.skillName(),
                         requestContext
                     );
+                    skillScope = com.jclaw.agent.ActiveSkillScope.afterTool(skillScope, toolCall.name(), result);
                 } catch (CancellationException e) {
                     throw e;
                 } catch (Exception e) {

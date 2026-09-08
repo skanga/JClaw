@@ -74,12 +74,6 @@ public class ToolRegistry {
         return tools.values();
     }
 
-    public void resetPolicyBudget(String sessionKey) {
-        if (policyEngine != null) {
-            policyEngine.resetBudgetsForSession(sessionKey);
-        }
-    }
-
     public int count() {
         return tools.size();
     }
@@ -137,6 +131,10 @@ public class ToolRegistry {
         String activeSkill,
         ExecutionContext context
     ) {
+        ExecutionContext execution = (context == null ? ExecutionContext.none() : context)
+            .ensureRequest().withCapabilities(allowedCapabilities, activeSkill);
+        allowedCapabilities = execution.capabilities();
+        activeSkill = execution.activeSkill();
         log.info("Tool execution started: tool={} args={}", name, sanitizeArgsForLog(args));
 
         long start = System.currentTimeMillis();
@@ -152,6 +150,9 @@ public class ToolRegistry {
 
         if (allowedCapabilities != null) {
             String requiredCapability = TOOL_CAPABILITIES.get(name);
+            boolean scheduledShell = "cron".equals(name) && args != null && "add".equals(args.get("action"))
+                && args.get("command") instanceof String command && !command.isBlank();
+            if (scheduledShell && !allowedCapabilities.contains("shell")) requiredCapability = "shell";
             if (requiredCapability != null && !allowedCapabilities.contains(requiredCapability)) {
                 result = ToolResult.error(
                     "Tool blocked by active skill capabilities: " + name + " requires capability '" + requiredCapability + "'"
@@ -162,14 +163,30 @@ public class ToolRegistry {
         }
 
         if (policyEngine != null) {
-            ActionPolicyEngine.Evaluation evaluation = policyEngine.evaluate(name, args == null ? Map.of() : args, sessionKey);
+            ActionPolicyEngine.Evaluation evaluation;
+            try {
+                evaluation = new ActionPolicyEngine.Evaluation(ActionDecision.ALLOW, "paths allowed");
+                for (java.nio.file.Path path : tool.filesystemTargets(args == null ? Map.of() : args)) {
+                    evaluation = policyEngine.evaluatePath(path, tool.additionalReadRoots());
+                    if (evaluation.decision() == ActionDecision.DENY) break;
+                }
+                if (evaluation.decision() != ActionDecision.DENY) {
+                    boolean scheduledShell = "cron".equals(name) && args != null && "add".equals(args.get("action"))
+                        && args.get("command") instanceof String command && !command.isBlank();
+                    evaluation = scheduledShell
+                        ? policyEngine.evaluateWithBudget("exec", args, null)
+                        : policyEngine.evaluateWithBudget(name, args == null ? Map.of() : args, execution.actionBudget());
+                }
+            } catch (Exception e) {
+                evaluation = new ActionPolicyEngine.Evaluation(ActionDecision.DENY, "filesystem authorization failed: " + e.getMessage());
+            }
             if (evaluation.decision() == ActionDecision.DENY) {
                 result = ToolResult.error("Tool blocked by policy: " + evaluation.reason());
                 persistAudit(sessionKey, name, callId, args, duration(start), false, result.forLLM(), "policy_denied", activeSkill);
                 return result;
             }
             if (evaluation.decision() == ActionDecision.DRY_RUN) {
-                result = ToolResult.success("Dry-run: skipped by policy (" + evaluation.reason() + ")");
+                result = ToolResult.success("Dry-run: skipped by policy (" + evaluation.reason() + ")").withMetadata(Map.of("dry_run", true));
                 persistAudit(sessionKey, name, callId, args, duration(start), true, null, "dry_run", activeSkill);
                 return result;
             }
@@ -182,8 +199,7 @@ public class ToolRegistry {
         }
 
         try {
-            ExecutionContext effectiveContext = context == null ? ExecutionContext.none() : context;
-            result = tool.execute(args == null ? Map.of() : args, effectiveContext);
+            result = tool.execute(args == null ? Map.of() : args, execution);
         } catch (Exception e) {
             error = e;
             long duration = duration(start);
@@ -276,6 +292,7 @@ public class ToolRegistry {
         mappings.put("subagent", "subagent");
         mappings.put("use_skill", "read");
         mappings.put("cron", "cron");
+        mappings.put("transcribe_audio", "media");
         mappings.put("transcribe", "media");
         mappings.put("transcription", "media");
         return Map.copyOf(mappings);

@@ -83,7 +83,7 @@ public class SkillInstaller {
         }
 
         String skillName = repository.substring(repository.lastIndexOf('/') + 1);
-        Path skillDirectory = workspace.resolve("skills").resolve(skillName);
+        Path skillDirectory = SkillPaths.resolve(workspace.resolve("skills"), skillName);
         if (Files.exists(skillDirectory)) {
             throw new IllegalArgumentException("skill '" + skillName + "' already exists");
         }
@@ -116,7 +116,7 @@ public class SkillInstaller {
             throw new IllegalArgumentException("skill name is required");
         }
 
-        Path skillDirectory = workspace.resolve("skills").resolve(skillName);
+        Path skillDirectory = SkillPaths.resolve(workspace.resolve("skills"), skillName);
         if (!Files.exists(skillDirectory)) {
             throw new IllegalArgumentException("skill '" + skillName + "' not found");
         }
@@ -179,7 +179,7 @@ public class SkillInstaller {
 
         for (BuiltinSkill skill : builtin) {
             Path source = Path.of(skill.path());
-            Path destination = destinationRoot.resolve(skill.name());
+            Path destination = SkillPaths.resolve(destinationRoot, skill.name());
             SkillScanReport report = securityScanner.scan(source);
             boolean missingManifest = report.findings().stream().anyMatch(f -> "missing_manifest".equals(f.code()));
             if (missingManifest) {
@@ -320,7 +320,8 @@ public class SkillInstaller {
             stream.forEach(path -> {
                 try {
                     Path relative = source.relativize(path);
-                    Path destination = target.resolve(relative);
+                    Path destination = relative.toString().isEmpty() ? target : SkillPaths.file(target, relative.toString());
+                    if (Files.isSymbolicLink(path)) throw new IOException("Builtin skill contains symbolic link: " + relative);
                     if (Files.isDirectory(path)) {
                         Files.createDirectories(destination);
                     } else {

@@ -30,8 +30,17 @@ public record CronJob(
         String command,
         boolean deliver,
         String channel,
-        String to
-    ) {}
+        String to,
+        java.util.Set<String> capabilities,
+        String activeSkill
+    ) {
+        public CronPayload(String kind, String message, String command, boolean deliver, String channel, String to) {
+            this(kind, message, command, deliver, channel, to, null, null);
+        }
+        public CronPayload {
+            capabilities = capabilities == null ? null : java.util.Set.copyOf(capabilities);
+        }
+    }
 
     public record CronJobState(
         @JsonProperty("nextRunAtMs") Long nextRunAtMs,

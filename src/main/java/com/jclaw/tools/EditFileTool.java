@@ -20,6 +20,11 @@ public class EditFileTool implements Tool {
     }
 
     @Override
+    public java.util.List<Path> filesystemTargets(Map<String, Object> args) {
+        return java.util.List.of(resolvePathInWorkspace(com.jclaw.util.TextUtils.stringArg(args, "path"), workspace, restrictToWorkspace));
+    }
+
+    @Override
     public String name() {
         return "edit_file";
     }

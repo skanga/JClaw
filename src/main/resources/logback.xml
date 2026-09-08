@@ -11,7 +11,7 @@
         </filter>
         <encoder>
             <pattern>
-                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}%n
+                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)\s*[:=]\s*[\x22\x27]?([^\s\x22\x27;,]+)','$1=***'}%n%replace(%ex){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)\s*[:=]\s*[\x22\x27]?([^\s\x22\x27;,]+)','$1=***'}
             </pattern>
         </encoder>
     </appender>
@@ -22,7 +22,7 @@
         <createParentDirectories>true</createParentDirectories>
         <encoder>
             <pattern>
-                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} %X{sessionKey} %X{callId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}%n%replace(%ex){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)[\\s]*[:=][\\s]*[\"\\']?([^\\s\"';,]+)','\\1=***'}
+                %d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{requestId} %X{sessionKey} %X{callId} - %replace(%msg){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)\s*[:=]\s*[\x22\x27]?([^\s\x22\x27;,]+)','$1=***'}%n%replace(%ex){'(?i)(api[_-]?key|apikey|auth[_-]?token|token|bearer|authorization|password|secret|credential)\s*[:=]\s*[\x22\x27]?([^\s\x22\x27;,]+)','$1=***'}
             </pattern>
         </encoder>
         <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">

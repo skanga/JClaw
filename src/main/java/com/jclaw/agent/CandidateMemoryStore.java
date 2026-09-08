@@ -28,7 +28,7 @@ public class CandidateMemoryStore {
         }
         Files.createDirectories(candidatesDir);
         Path target = candidatesDir.resolve(item.id() + ".json");
-        MAPPER.writerWithDefaultPrettyPrinter().writeValue(target.toFile(), item);
+        MemoryFiles.writeJson(target, item);
     }
 
     public CandidateMemoryItem findById(String id) throws IOException {

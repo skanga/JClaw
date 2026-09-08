@@ -29,12 +29,12 @@
 ## Workspace & File Safety
 - File tools resolve paths inside the workspace (`restrict_to_workspace=true` by default), rejecting absolute/`..`/symlink escapes and missing workspaces.
 - Transcription and media download paths are validated against the same workspace guard and 50 MB media cap; partial/old temp files are cleaned up.
-- Session files are filename-sanitized and length-bounded; hashes are appended when needed to avoid collisions or traversal.
+- Every session filename includes a SHA-256 digest of the complete UTF-8 key. Legacy objects require exact stored-key ownership; ambiguous keyless arrays require explicit recovery.
 
 ## Command Execution Guardrails
 - `exec` tool is allow-list only (echo/ls/cat/pwd/date/head/tail/wc/printf/find/sleep on *nix; cmd/dir/type/findstr/ping on Windows; limited `cmd /c` subcommands).
 - Blocks control chars, path traversal, absolute paths outside workspace, dangerous `find` flags, oversized commands (8 KB), arg count/length limits, 60 s timeout, 12 k-char output cap; kills process trees on timeout.
-- Cron tool reuses `ExecTool` validation so scheduled commands inherit the same restrictions; subagent/spawn recursion is prevented.
+- Cron command admission and execution enforce action policy. Firings use the normal tool registry for capabilities, fresh request budgets, and auditing; subagent/spawn recursion is prevented.
 
 ## Network & Web Tool Protections
 - `web_fetch` allows only http/https, blocks private/loopback/LAN by default, max 5 redirects, 2 MB body cap, per-call timeouts, script/style stripping, truncation to caller-specified/max chars.
@@ -62,4 +62,7 @@
 - Global policy path: `~/.jclaw/policy.json`; optional workspace override: `<workspace>/.jclaw/policy.json`.
 - `onboard` writes a default deny-first policy scaffold with filesystem, shell, budget, dry-run, and skills sections.
 - Policy is loaded outside prompt/model context so later tool enforcement can rely on config state rather than prompt text.
-- Tool audit logs can be verified later because each entry now carries a hash chain (`entry_id`, `previous_hash`, `hash`).
+- Tool audit logs carry a hash chain (`entry_id`, `previous_hash`, `hash`); each newly rotated segment verifies independently. Verification is internal consistency, not signed authenticity or proof of retained history completeness.
+- Missing policy fields inherit; explicit overrides do not reset unrelated protections. Filesystem denies apply to canonical paths before tool I/O.
+- Root-request budgets are shared with child tasks, never keyed to a process-lifetime chat ID. Delegated tasks cannot enlarge inherited capability ceilings.
+- See [hardening upgrade and recovery guidance](HARDENING_UPGRADE.md) for policy semantics, session/memory compatibility, audit limitations, and rollback precautions.

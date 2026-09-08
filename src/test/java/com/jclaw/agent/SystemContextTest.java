@@ -90,7 +90,7 @@ class SystemContextTest {
         assertTrue(system.content().contains("Chat ID: room-123"), "Session chat id should be included");
 
         // Session persistence should not include synthetic system prompt
-        String sessionJson = Files.readString(tempDir.resolve("sessions").resolve("discord_room-123.json"));
+        String sessionJson = Files.readString(tempDir.resolve("sessions").resolve(com.jclaw.session.SessionManager.sessionFilename("discord:room-123")));
         assertFalse(sessionJson.contains("\"role\":\"system\""));
     }
 

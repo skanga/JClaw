@@ -749,7 +749,9 @@ class MainTest {
         assertEquals("agent-processed", jobResult);
         Mockito.verify(agent, Mockito.times(1)).processDirect("Hello from cron", "cron:job-1");
 
+        Mockito.when(agent.executeScheduledCommand(jobWithCommand)).thenReturn(com.jclaw.tools.ToolResult.success("command"));
         String commandResult = CronCommand.executeCronJob(agent, bus, null, execTool, jobWithCommand);
+        Mockito.verify(agent).executeScheduledCommand(jobWithCommand);
         assertTrue(commandResult.contains("Scheduled command '" + command + "' executed"));
 
         var outbound = bus.subscribeOutbound(200, TimeUnit.MILLISECONDS);

@@ -17,6 +17,11 @@ public class ReadFileTool implements Tool {
     }
 
     @Override
+    public java.util.List<Path> filesystemTargets(Map<String, Object> args) {
+        return java.util.List.of(TextUtils.resolvePathInWorkspace(TextUtils.stringArg(args, "path"), workspace, restrictToWorkspace));
+    }
+
+    @Override
     public String name() {
         return "read_file";
     }

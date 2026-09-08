@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class ActionPolicyEngine {
     private static final Set<String> WRITE_TOOLS = Set.of("write_file", "append_file", "edit_file");
@@ -15,24 +13,30 @@ public class ActionPolicyEngine {
     );
 
     private final ActionPolicy policy;
-    private final ConcurrentHashMap<String, AtomicInteger> sessionCounts = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, AtomicInteger> actionTypeCounts = new ConcurrentHashMap<>();
+    private final java.nio.file.Path workspace;
 
     public ActionPolicyEngine(ActionPolicy policy) {
-        this.policy = policy == null ? ActionPolicy.defaults(null) : policy;
+        this(policy, java.nio.file.Path.of(""));
     }
 
+    public ActionPolicyEngine(ActionPolicy policy, java.nio.file.Path workspace) {
+        this.policy = policy == null ? ActionPolicy.defaults(null) : policy;
+        this.workspace = workspace.toAbsolutePath().normalize();
+    }
+
+    /** Standalone evaluation; runtime callers pass an explicit shared request ledger. */
     public Evaluation evaluate(String toolName, Map<String, Object> args, String sessionKey) {
+        return evaluateWithBudget(toolName, args, new ActionBudget());
+    }
+
+    public Evaluation evaluateWithBudget(String toolName, Map<String, Object> args, ActionBudget budget) {
         ActionType actionType = classify(toolName);
         if (actionType == null) {
             return new Evaluation(ActionDecision.ALLOW, "unrestricted tool");
         }
 
-        String effectiveSession = sessionKey == null || sessionKey.isBlank() ? "unknown" : sessionKey;
-        Evaluation budgetDecision = checkBudget(actionType, effectiveSession);
-        if (budgetDecision != null) {
-            return budgetDecision;
-        }
+        String exceeded = budget == null ? null : budget.reserve(actionType, policy.budget());
+        if (exceeded != null) return decisionOnBudget(exceeded);
 
         if (actionType == ActionType.SHELL_EXEC) {
             String command = args == null ? null : stringArg(args.get("command"));
@@ -63,26 +67,41 @@ public class ActionPolicyEngine {
         return new Evaluation(ActionDecision.ALLOW, "tool allowed");
     }
 
-    public void resetBudgetsForSession(String sessionKey) {
-        String effectiveSession = sessionKey == null || sessionKey.isBlank() ? "unknown" : sessionKey;
-        sessionCounts.remove(effectiveSession);
-        String prefix = effectiveSession + "|";
-        actionTypeCounts.keySet().removeIf(key -> key.startsWith(prefix));
+    public Evaluation evaluatePath(java.nio.file.Path target) {
+        return evaluatePath(target, java.util.List.of());
     }
 
-    private Evaluation checkBudget(ActionType actionType, String sessionKey) {
-        int sessionCount = sessionCounts.computeIfAbsent(sessionKey, ignored -> new AtomicInteger()).incrementAndGet();
-        if (sessionCount > policy.budget().maxActionsPerSession()) {
-            return decisionOnBudget("session action budget exceeded");
+    public Evaluation evaluatePath(java.nio.file.Path target, java.util.List<java.nio.file.Path> additionalReadRoots) {
+        try {
+            java.nio.file.Path real = canonical(target);
+            for (String denied : policy.filesystem().deny()) {
+                if (real.startsWith(canonical(workspace.resolve(denied))))
+                    return new Evaluation(ActionDecision.DENY, "filesystem path denied: " + target);
+            }
+            if (!policy.filesystem().allow().isEmpty()) {
+                boolean allowed = false;
+                for (String rule : policy.filesystem().allow()) {
+                    if (real.startsWith(canonical(workspace.resolve(rule)))) { allowed = true; break; }
+                }
+                if (!allowed) {
+                    for (java.nio.file.Path root : additionalReadRoots) {
+                        if (real.startsWith(canonical(root))) { allowed = true; break; }
+                    }
+                }
+                if (!allowed) return new Evaluation(ActionDecision.DENY, "filesystem path not allowed: " + target);
+            }
+            return new Evaluation(ActionDecision.ALLOW, "filesystem path allowed");
+        } catch (Exception e) {
+            return new Evaluation(ActionDecision.DENY, "cannot authorize filesystem path: " + e.getMessage());
         }
+    }
 
-        String actionKey = sessionKey + "|" + actionType.name().toLowerCase(Locale.ROOT);
-        int typeCount = actionTypeCounts.computeIfAbsent(actionKey, ignored -> new AtomicInteger()).incrementAndGet();
-        Integer maxPerType = policy.budget().maxActionsPerType().get(actionType.name().toLowerCase(Locale.ROOT));
-        if (maxPerType != null && typeCount > maxPerType) {
-            return decisionOnBudget(actionType.name().toLowerCase(Locale.ROOT) + " budget exceeded");
-        }
-        return null;
+    private java.nio.file.Path canonical(java.nio.file.Path path) throws java.io.IOException {
+        path = path.toAbsolutePath().normalize();
+        java.nio.file.Path existing = path;
+        while (existing != null && !java.nio.file.Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+        if (existing == null) throw new java.io.IOException("no existing ancestor");
+        return existing.toRealPath().resolve(existing.relativize(path)).normalize();
     }
 
     private Evaluation decisionOnBudget(String reason) {

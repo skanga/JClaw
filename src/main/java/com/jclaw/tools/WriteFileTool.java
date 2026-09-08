@@ -19,6 +19,11 @@ public class WriteFileTool implements Tool {
     }
 
     @Override
+    public java.util.List<Path> filesystemTargets(Map<String, Object> args) {
+        return java.util.List.of(resolvePathInWorkspace(stringArg(args, "path"), workspace, restrictToWorkspace));
+    }
+
+    @Override
     public String name() {
         return "write_file";
     }

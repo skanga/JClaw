@@ -5,7 +5,6 @@ import com.jclaw.config.Config;
 import com.jclaw.cron.CronService;
 import com.jclaw.providers.LLMProvider;
 import com.jclaw.providers.ProviderFactory;
-import com.jclaw.tools.ExecTool;
 import com.jclaw.util.ConsoleOutputSanitizer;
 
 import java.nio.file.Path;
@@ -70,9 +69,8 @@ public final class AgentCommand {
 
     private static CronService createAgentCronService(AgentLoop agent, Config config) {
         Path storePath = Path.of(config.workspacePath(), "cron", "jobs.json");
-        ExecTool execTool = new ExecTool(config.workspacePath(), true);
         return new CronService(storePath.toString(), job ->
-            CronCommand.executeCronJob(agent, null, null, execTool, job)
+            CronCommand.executeCronJob(agent, null, null, job)
         );
     }
 

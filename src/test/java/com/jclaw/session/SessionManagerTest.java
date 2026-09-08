@@ -48,8 +48,8 @@ class SessionManagerTest {
         manager.addMessage("session-4", new Message("user", "four"));
 
         Path sessionsDir = tempDir.resolve("sessions");
-        assertTrue(Files.exists(sessionsDir.resolve("session-0.json")));
-        assertTrue(Files.exists(sessionsDir.resolve("session-1.json")));
+        assertTrue(Files.exists(sessionsDir.resolve(SessionManager.sessionFilename("session-0"))));
+        assertTrue(Files.exists(sessionsDir.resolve(SessionManager.sessionFilename("session-1"))));
 
         SessionManager reloaded = new SessionManager(tempDir.toString());
         assertEquals(1, reloaded.getMessages("session-0").size());
@@ -65,7 +65,7 @@ class SessionManagerTest {
         manager.addMessage("active-session", new Message("user", "active"));
 
         Path sessionsDir = tempDir.resolve("sessions");
-        assertTrue(Files.exists(sessionsDir.resolve("old-session.json")));
+        assertTrue(Files.exists(sessionsDir.resolve(SessionManager.sessionFilename("old-session"))));
 
         SessionManager reloaded = new SessionManager(tempDir.toString());
         assertEquals(1, reloaded.getMessages("old-session").size());
@@ -218,7 +218,7 @@ class SessionManagerTest {
     }
 
     @Test
-    void loadLegacyArraySessionFile(@TempDir Path tempDir) throws Exception {
+    void keylessLegacyArrayRequiresExplicitRecovery(@TempDir Path tempDir) throws Exception {
         Path sessionsDir = tempDir.resolve("sessions");
         Files.createDirectories(sessionsDir);
 
@@ -231,9 +231,8 @@ class SessionManagerTest {
         SessionManager manager = new SessionManager(tempDir.toString());
         List<Message> messages = manager.getMessages("legacy-session");
 
-        assertEquals(2, messages.size());
-        assertEquals("legacy user", messages.get(0).content());
-        assertEquals("legacy assistant", messages.get(1).content());
+        assertTrue(messages.isEmpty());
+        assertTrue(Files.exists(sessionsDir.resolve("legacy-session.json")));
         assertEquals("", manager.getSummary("legacy-session"));
     }
 
@@ -268,7 +267,7 @@ class SessionManagerTest {
     @Test
     void saveSessionSkipsEmptySessionWithoutCreatingFile(@TempDir Path tempDir) throws Exception {
         SessionManager manager = new SessionManager(tempDir.toString());
-        Path expectedFile = tempDir.resolve("sessions").resolve("empty-session.json");
+        Path expectedFile = tempDir.resolve("sessions").resolve(SessionManager.sessionFilename("empty-session"));
 
         manager.saveSession("empty-session");
         assertFalse(Files.exists(expectedFile));
@@ -294,7 +293,7 @@ class SessionManagerTest {
         SessionManager manager = new SessionManager(tempDir.toString());
         manager.addMessage("clear-session", new Message("user", "temp"));
         manager.saveSession("clear-session");
-        Path expectedFile = tempDir.resolve("sessions").resolve("clear-session.json");
+        Path expectedFile = tempDir.resolve("sessions").resolve(SessionManager.sessionFilename("clear-session"));
         assertTrue(Files.exists(expectedFile));
 
         manager.clearSession("clear-session");
@@ -330,7 +329,7 @@ class SessionManagerTest {
         manager.setSummary(sessionKey, "summary");
         manager.saveSession(sessionKey);
 
-        assertTrue(Files.exists(tempDir.resolve("sessions").resolve("discord_room_1_with_space.json")));
+        assertTrue(Files.exists(tempDir.resolve("sessions").resolve(SessionManager.sessionFilename(sessionKey))));
         SessionManager reloaded = new SessionManager(tempDir.toString());
         List<Message> messages = reloaded.getMessages(sessionKey);
         assertEquals(1, messages.size());

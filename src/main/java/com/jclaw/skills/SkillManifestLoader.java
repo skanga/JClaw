@@ -29,6 +29,8 @@ public class SkillManifestLoader {
             if (!Files.exists(manifestPath)) {
                 continue;
             }
+            try { manifestPath = SkillPaths.file(skillDirectory, fileName); }
+            catch (IllegalArgumentException e) { throw new IOException("Invalid manifest path: " + e.getMessage(), e); }
             String content = Files.readString(manifestPath);
             SkillManifest manifest = parse(fileName, content);
             return Optional.of(new LoadedManifest(manifest, fileName, content));

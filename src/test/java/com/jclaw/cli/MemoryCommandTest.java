@@ -18,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MemoryCommandTest {
 
+    private static final java.time.Clock CLOCK = java.time.Clock.fixed(
+        java.time.Instant.parse("2026-03-10T00:00:00Z"), java.time.ZoneOffset.UTC);
+
     @Test
     void runCandidatesListsStoredCandidates(@TempDir Path tempDir) throws Exception {
         CandidateMemoryStore store = new CandidateMemoryStore(tempDir.toString());
@@ -36,7 +39,7 @@ class MemoryCommandTest {
             List.of("project")
         ));
 
-        String output = capture(() -> MemoryCommand.run(new String[] {"memory", "candidates", tempDir.toString()}));
+        String output = capture(() -> MemoryCommand.run(new String[] {"memory", "candidates", tempDir.toString()}, CLOCK));
         assertTrue(output.contains("Candidate memories:"));
         assertTrue(output.contains("gateway-docs"));
     }
@@ -91,10 +94,24 @@ class MemoryCommandTest {
             List.of("project")
         ));
 
-        String output = capture(() -> MemoryCommand.run(new String[] {"memory", "cleanup", tempDir.toString()}));
+        String output = capture(() -> MemoryCommand.run(new String[] {"memory", "cleanup", tempDir.toString()}, CLOCK));
 
         assertTrue(output.contains("Removed expired candidate memories: 1"));
         assertEquals(0, store.list(10).size());
+    }
+
+    @Test
+    void candidateExpiryBoundaryUsesInjectedClock(@TempDir Path tempDir) throws Exception {
+        CandidateMemoryStore store = new CandidateMemoryStore(tempDir.toString());
+        for (int offset : new int[] {-1, 0, 1}) {
+            String id = "offset-" + offset;
+            store.put(new CandidateMemoryItem(id, "project", id, 0.65, "habit", "inferred", "s",
+                CLOCK.instant().toString(), CLOCK.instant().toString(), CLOCK.instant().plusSeconds(offset).toString(), 1, List.of()));
+        }
+        String output = capture(() -> MemoryCommand.run(new String[] {"memory", "candidates", tempDir.toString()}, CLOCK));
+        assertEquals(1, store.list(10).size());
+        assertEquals("offset-1", store.list(10).getFirst().id());
+        assertTrue(output.contains("offset-1"));
     }
 
     private String capture(CheckedRunnable runnable) throws Exception {

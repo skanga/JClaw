@@ -131,6 +131,41 @@ public class SessionManager {
         }
     }
 
+    public record SummarySnapshot(String key, List<Message> history, String summary, int rounds, Object token) {}
+
+    public SummarySnapshot summarySnapshot(String key) {
+        lock.writeLock().lock();
+        try {
+            SessionState state = sessions.computeIfAbsent(key, this::loadSessionFromDisk);
+            return new SummarySnapshot(key, List.copyOf(state.messages()), state.summary(), state.summarizationRounds(), state);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    /** Commit exactly the summarized prefix, never a moving tail of the current history. */
+    public boolean commitSummary(SummarySnapshot snapshot, int covered, String summary) throws IOException {
+        if (summary == null || summary.isBlank() || covered <= 0 || covered > snapshot.history().size()) return false;
+        lock.writeLock().lock();
+        try {
+            SessionState state = sessions.get(snapshot.key());
+            if (state == null || state != snapshot.token() || state.summarizationRounds() != snapshot.rounds()
+                || state.messages().size() < covered
+                || !state.messages().subList(0, covered).equals(snapshot.history().subList(0, covered))) return false;
+            List<Message> before = new ArrayList<>(state.messages());
+            state.messages().subList(0, covered).clear();
+            state.summary(summary);
+            state.touch();
+            try { saveSessionLocked(snapshot.key()); }
+            catch (IOException e) {
+                state.messages().clear();
+                state.messages().addAll(before);
+                state.summary = snapshot.summary();
+                state.summarizationRounds = snapshot.rounds();
+                throw e;
+            }
+            return true;
+        } finally { lock.writeLock().unlock(); }
+    }
+
     private SessionState getSession(String sessionKey) {
         lock.readLock().lock();
         try {
@@ -340,7 +375,7 @@ public class SessionManager {
      * @return loaded messages or empty list if file doesn't exist
      */
     private SessionState loadSessionFromDisk(String sessionKey) {
-        Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
+        Path sessionFile = sessionPathForRead(sessionKey);
         if (!Files.exists(sessionFile)) {
             // New session id's should start clean instead of failing on missing file.
             log.debug("Session file not found for {}, starting new session", sessionKey);
@@ -349,16 +384,9 @@ public class SessionManager {
 
         try {
             JsonNode root = MAPPER.readTree(sessionFile.toFile());
-            if (root.isArray()) {
-                // Backward-compatible migration path for older session file format.
-                Message[] messages = MAPPER.treeToValue(root, Message[].class);
-                log.debug("Loaded legacy session {} from disk ({} messages)", sessionKey, messages.length);
-                return new SessionState(
-                    new ArrayList<>(List.of(messages)),
-                    "",
-                    Instant.now(),
-                    Instant.now()
-                );
+            if (root == null || !root.isObject() || !sessionKey.equals(root.path("key").asText(null))) {
+                log.warn("Session {} has ambiguous or mismatched ownership; explicit recovery is required", sessionFile);
+                return new SessionState(new ArrayList<>(), "", Instant.now(), Instant.now());
             }
 
             SessionSnapshot snapshot = MAPPER.treeToValue(root, SessionSnapshot.class);
@@ -417,6 +445,12 @@ public class SessionManager {
 
             try {
                 boolean deleted = Files.deleteIfExists(sessionFile);
+                Path legacy = sessionsDir.resolve(legacySessionKey(sessionKey) + ".json");
+                if (Files.exists(legacy)) {
+                    JsonNode node = MAPPER.readTree(legacy.toFile());
+                    if (node != null && node.isObject() && sessionKey.equals(node.path("key").asText(null)))
+                        Files.deleteIfExists(legacy);
+                }
                 if (deleted) {
                     log.info("Cleared session {}", sessionKey);
                 } else {
@@ -445,8 +479,8 @@ public class SessionManager {
                 return session.messages().size();
             }
 
-            // Not in memory, check disk
-            Path sessionFile = sessionsDir.resolve(sanitizeSessionKey(sessionKey) + ".json");
+            // Not in memory, check disk (including ownership-validated legacy loading).
+            Path sessionFile = sessionPathForRead(sessionKey);
             if (!Files.exists(sessionFile)) {
                 return 0;
             }
@@ -465,7 +499,22 @@ public class SessionManager {
      * @param sessionKey the session identifier
      * @return sanitized filename-safe string
      */
+    public static String sessionFilename(String sessionKey) {
+        return "s-" + hashSessionKey(sessionKey) + ".json";
+    }
+
     private String sanitizeSessionKey(String sessionKey) {
+        return "s-" + hashSessionKey(sessionKey);
+    }
+
+    private Path sessionPathForRead(String key) {
+        Path current = sessionsDir.resolve(sessionFilename(key));
+        if (Files.exists(current)) return current;
+        Path legacy = sessionsDir.resolve(legacySessionKey(key) + ".json");
+        return Files.exists(legacy) ? legacy : current;
+    }
+
+    private String legacySessionKey(String sessionKey) {
         String raw = sessionKey == null ? "" : sessionKey;
         String cleaned = raw.replaceAll("[^A-Za-z0-9._-]", "_");
         cleaned = cleaned.replaceAll("_+", "_");
@@ -483,17 +532,17 @@ public class SessionManager {
         return cleaned;
     }
 
-    private String hashSessionKey(String value) {
+    private static String hashSessionKey(String value) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest((value == null ? "" : value).getBytes());
+            byte[] bytes = digest.digest((value == null ? "" : value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(bytes.length * 2);
             for (byte b : bytes) {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
         } catch (NoSuchAlgorithmException e) {
-            return Integer.toHexString(value == null ? 0 : value.hashCode());
+            throw new IllegalStateException("SHA-256 is required", e);
         }
     }
 

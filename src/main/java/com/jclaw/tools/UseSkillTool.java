@@ -15,6 +15,14 @@ public class UseSkillTool implements Tool {
     }
 
     @Override
+    public java.util.List<java.nio.file.Path> filesystemTargets(Map<String, Object> args) throws java.io.IOException {
+        return skillsLoader.skillFiles(com.jclaw.util.TextUtils.stringArg(args, "skill"));
+    }
+
+    @Override
+    public java.util.List<java.nio.file.Path> additionalReadRoots() { return skillsLoader.skillRoots(); }
+
+    @Override
     public String name() {
         return "use_skill";
     }

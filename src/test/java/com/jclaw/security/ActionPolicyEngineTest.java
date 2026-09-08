@@ -69,8 +69,9 @@ class ActionPolicyEngineTest {
         );
         ActionPolicyEngine engine = new ActionPolicyEngine(policy);
 
-        assertEquals(ActionDecision.ALLOW, engine.evaluate("exec", Map.of("command", "echo one"), "session-a").decision());
-        assertEquals(ActionDecision.DENY, engine.evaluate("exec", Map.of("command", "echo two"), "session-a").decision());
+        ActionBudget budget = new ActionBudget();
+        assertEquals(ActionDecision.ALLOW, engine.evaluateWithBudget("exec", Map.of("command", "echo one"), budget).decision());
+        assertEquals(ActionDecision.DENY, engine.evaluateWithBudget("exec", Map.of("command", "echo two"), budget).decision());
     }
 
     @Test
@@ -84,12 +85,10 @@ class ActionPolicyEngineTest {
         );
         ActionPolicyEngine engine = new ActionPolicyEngine(policy);
 
-        assertEquals(ActionDecision.ALLOW, engine.evaluate("exec", Map.of("command", "echo one"), "session-a").decision());
-        assertEquals(ActionDecision.DENY, engine.evaluate("exec", Map.of("command", "echo two"), "session-a").decision());
-
-        engine.resetBudgetsForSession("session-a");
-
-        assertEquals(ActionDecision.ALLOW, engine.evaluate("exec", Map.of("command", "echo three"), "session-a").decision());
+        ActionBudget first = new ActionBudget();
+        assertEquals(ActionDecision.ALLOW, engine.evaluateWithBudget("exec", Map.of("command", "echo one"), first).decision());
+        assertEquals(ActionDecision.DENY, engine.evaluateWithBudget("exec", Map.of("command", "echo two"), first).decision());
+        assertEquals(ActionDecision.ALLOW, engine.evaluateWithBudget("exec", Map.of("command", "echo three"), new ActionBudget()).decision());
     }
 
     @Test

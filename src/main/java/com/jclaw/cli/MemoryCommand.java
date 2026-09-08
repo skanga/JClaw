@@ -15,6 +15,10 @@ public final class MemoryCommand {
     private MemoryCommand() {}
 
     public static void run(String[] args) throws IOException {
+        run(args, java.time.Clock.systemUTC());
+    }
+
+    static void run(String[] args, java.time.Clock clock) throws IOException {
         if (args.length < 2 || "--help".equals(args[1]) || "-h".equals(args[1])) {
             printHelp();
             return;
@@ -22,8 +26,8 @@ public final class MemoryCommand {
 
         String subcommand = args[1].toLowerCase(Locale.ROOT);
         switch (subcommand) {
-            case "candidates" -> listCandidates(resolveWorkspace(args, 2));
-            case "cleanup" -> cleanup(resolveWorkspace(args, 2));
+            case "candidates" -> listCandidates(resolveWorkspace(args, 2), clock);
+            case "cleanup" -> cleanup(resolveWorkspace(args, 2), clock);
             case "explain" -> explain(resolveWorkspace(args, 3), requireId(args, 2));
             case "forget" -> forget(resolveWorkspace(args, 3), requireId(args, 2));
             default -> throw new IllegalArgumentException("Unknown memory command: " + args[1]);
@@ -31,8 +35,12 @@ public final class MemoryCommand {
     }
 
     static void listCandidates(Path workspace) throws IOException {
+        listCandidates(workspace, java.time.Clock.systemUTC());
+    }
+
+    private static void listCandidates(Path workspace, java.time.Clock clock) throws IOException {
         CandidateMemoryStore store = new CandidateMemoryStore(workspace.toString());
-        store.removeExpired(java.time.Instant.now());
+        store.removeExpired(clock.instant());
         List<CandidateMemoryItem> candidates = store.list(100);
         if (candidates.isEmpty()) {
             System.out.println("No candidate memories.");
@@ -45,8 +53,12 @@ public final class MemoryCommand {
     }
 
     static void cleanup(Path workspace) throws IOException {
+        cleanup(workspace, java.time.Clock.systemUTC());
+    }
+
+    private static void cleanup(Path workspace, java.time.Clock clock) throws IOException {
         CandidateMemoryStore store = new CandidateMemoryStore(workspace.toString());
-        int removed = store.removeExpired(java.time.Instant.now());
+        int removed = store.removeExpired(clock.instant());
         System.out.println("Removed expired candidate memories: " + removed);
     }
 

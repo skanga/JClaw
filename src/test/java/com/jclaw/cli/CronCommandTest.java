@@ -104,11 +104,13 @@ class CronCommandTest {
     @Test
     void executeCronJobRejectsDisallowedCommandPayload() throws InterruptedException {
         ExecTool execTool = mock(ExecTool.class);
-        when(execTool.validateCommand("rm -rf /")).thenReturn("Command blocked by safety guard (command not allowed): rm");
+        AgentLoop agent = mock(AgentLoop.class);
+        when(agent.executeScheduledCommand(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(com.jclaw.tools.ToolResult.error("Command blocked by policy: rm"));
         MessageBus bus = new MessageBus(10);
 
         String result = CronCommand.executeCronJob(
-            mock(AgentLoop.class),
+            agent,
             bus,
             mock(StateManager.class),
             execTool,
@@ -126,8 +128,9 @@ class CronCommandTest {
         );
 
         assertTrue(result.contains("Error executing scheduled command 'rm -rf /':"));
-        assertTrue(result.contains("Command blocked by safety guard"));
-        assertNull(bus.subscribeOutbound(1, TimeUnit.SECONDS));
+        assertTrue(result.contains("Command blocked by policy"));
+        assertNotNull(bus.subscribeOutbound(1, TimeUnit.SECONDS));
+        verify(agent).executeScheduledCommand(org.mockito.ArgumentMatchers.any());
         verify(execTool, never()).execute(anyMap());
     }
 

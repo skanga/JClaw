@@ -930,6 +930,10 @@ JClaw runs with safe defaults. Changes that increase privilege are explicit:
 - `agents.defaults.restrict_to_workspace` (default true in standard templates)
 - `allow_dangerous_permissions` on provider config (default false)
 
+### Runtime policy and persistence hardening
+
+See [upgrade and recovery guidance](docs/HARDENING_UPGRADE.md) for filesystem policy enforcement, request-scoped budgets shared with child tasks, cron authorization/auditing, collision-resistant session and memory IDs, safe summarization, and independently verified audit segments. Back up persisted state before upgrading; older binaries do not automatically discover the new session filenames.
+
 ### Workspace boundaries
 
 - File tools read/write only under workspace when restrictions are enabled.

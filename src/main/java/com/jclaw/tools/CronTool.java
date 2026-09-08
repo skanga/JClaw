@@ -88,6 +88,13 @@ public class CronTool implements Tool, ContextualTool {
 
     @Override
     public ToolResult execute(Map<String, Object> args) {
+        return execute(args, com.jclaw.runtime.ExecutionContext.none());
+    }
+
+    @Override
+    public ToolResult execute(Map<String, Object> args, com.jclaw.runtime.ExecutionContext context) {
+        context = context == null ? com.jclaw.runtime.ExecutionContext.none() : context;
+        context.throwIfCancelled();
         if (cronService == null) {
             return ToolResult.error("Cron service not configured");
         }
@@ -98,7 +105,7 @@ public class CronTool implements Tool, ContextualTool {
         }
 
         return switch (action) {
-            case "add" -> addJob(args);
+            case "add" -> addJob(args, context);
             case "list" -> listJobs();
             case "remove" -> removeJob(args);
             case "enable" -> setEnabled(args, true);
@@ -107,7 +114,7 @@ public class CronTool implements Tool, ContextualTool {
         };
     }
 
-    private ToolResult addJob(Map<String, Object> args) {
+    private ToolResult addJob(Map<String, Object> args, com.jclaw.runtime.ExecutionContext context) {
         String currentChannel = channel.get();
         String currentChatId = chatId.get();
         if (!hasText(currentChannel) || !hasText(currentChatId)) {
@@ -160,7 +167,9 @@ public class CronTool implements Tool, ContextualTool {
             atSeconds,
             everySeconds,
             cronExpr,
-            deleteAfterRun
+            deleteAfterRun,
+            context.capabilities(),
+            context.activeSkill()
         );
 
         return ToolResult.silent("Cron job added: " + job.name() + " (id: " + job.id() + ")");

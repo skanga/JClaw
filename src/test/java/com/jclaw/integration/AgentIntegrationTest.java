@@ -46,7 +46,7 @@ class AgentIntegrationTest {
         assertTrue(response.contains("received your message"));
 
         // Verify session was saved
-        Path sessionFile = tempDir.resolve("sessions").resolve("test-session.json");
+        Path sessionFile = tempDir.resolve("sessions").resolve(com.jclaw.session.SessionManager.sessionFilename("test-session"));
         assertTrue(Files.exists(sessionFile));
     }
 
